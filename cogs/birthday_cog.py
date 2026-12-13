@@ -60,6 +60,31 @@ CHAT_RE = re.compile(r"(?:[!?…]|\b(?:сьогодні|завтра|вчора|
                      r"здається|не\s+пам[’']ятаю|не\s+знаю|приблизно|думаю|привіт|"
                      r"вітаю|поздравляю|сегодня|завтра|вчера)\b)", re.I)
 MENTION_RE = re.compile(r"<@!?(\d+)>$")
+PROFILE_ID_RE = re.compile(r"(?:https://(?:www\.)?discord\.com/users/)?(\d{17,20})$", re.I)
+USERNAME_RE = re.compile(r"@?([a-z0-9_.]{2,32})$", re.I)
+
+
+def parse_profile_hint(value):
+    value = value.strip().strip('`').strip()
+    match = PROFILE_ID_RE.fullmatch(value) or MENTION_RE.fullmatch(value)
+    if match:
+        return {'id': int(match[1])}
+    match = USERNAME_RE.fullmatch(value)
+    if match:
+        return {'username': match[1].casefold()}
+    return None
+
+
+def resolve_profile_hint(guild, hint):
+    if not hint:
+        return None
+    if hint.get('id'):
+        member = guild.get_member(hint['id'])
+        return member if member and not member.bot else None
+    if not guild.chunked:
+        return None
+    matches = [m for m in guild.members if not m.bot and m.name.casefold() == hint.get('username')]
+    return matches[0] if len(matches) == 1 else None
 
 
 def utcnow():
@@ -93,6 +118,14 @@ def parse_message(content, author_id, author_name, mentions=None):
             continue
         # Remove Markdown bullet prefix; do not remove digits or date punctuation.
         line = re.sub(r"^[-*•]\s+", "", line)
+        # A plain username or copied Discord ID after | does not ping anyone.
+        profile_hint = None
+        if '|' in line:
+            body, suffix = line.rsplit('|', 1)
+            if DATE_RE.search(body):
+                profile_hint = parse_profile_hint(suffix)
+                if profile_hint:
+                    line = body.strip()
         matches = list(DATE_RE.finditer(line))
         if not matches:
             continue
@@ -133,7 +166,8 @@ def parse_message(content, author_id, author_name, mentions=None):
             continue
         entries.append({'day': day, 'month': month, 'name': name,
                         'name_key': key(name), 'member_id': member_id, 'line': line_no,
-                        'year_text': m['year'] or m['wordyear']})
+                        'year_text': m['year'] or m['wordyear'],
+                        'profile_hint': profile_hint})
     return entries, review
 
 
@@ -214,6 +248,24 @@ class BirthdayCog(commands.Cog):
         return index
 
     @staticmethod
+    def suggested_members(name, guild, index):
+        """Suggest partial matches without automatically assigning their IDs."""
+        query = key(name)
+        words = {w for w in query.split() if len(w) >= 3}
+        scores = {}
+        for candidate, ids in index.items():
+            parts = set(candidate.split())
+            common = words & parts
+            prefix = any(min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a))
+                         for a in words for b in parts if a != b)
+            score = (100 if query == candidate else 0) + 20 * len(common) + (5 if prefix else 0)
+            if score:
+                for user_id in ids:
+                    scores[user_id] = max(scores.get(user_id, 0), score)
+        ordered = sorted(scores, key=lambda uid: (-scores[uid], uid))
+        return [m for uid in ordered if (m := guild.get_member(uid)) is not None][:5]
+
+    @staticmethod
     def person_label(entry):
         member_id = entry.get('profile_member_id')
         if member_id:
@@ -245,8 +297,11 @@ class BirthdayCog(commands.Cog):
                                             {u.id: u.display_name for u in message.mentions})
             for entry in entries:
                 candidates = sorted(index.get(entry['name_key'], set()))
-                entry['resolved_member_id'] = (entry['member_id'] or
-                    (candidates[0] if len(candidates) == 1 else None))
+                hint = entry.get('profile_hint')
+                hinted = resolve_profile_hint(channel.guild, hint)
+                entry['resolved_member_id'] = (hinted.id if hinted else
+                    (None if hint else (entry['member_id'] or
+                    (candidates[0] if len(candidates) == 1 else None))))
                 entry['candidate_member_ids'] = candidates
             if not entries and not review:
                 continue
@@ -291,9 +346,23 @@ class BirthdayCog(commands.Cog):
                 candidates = index.get(e['name_key'], set())
                 if alias and not link_id:
                     link_id = links.get((e['day'], e['month'], raw['name_key']))
-                profile_id = link_id or e['member_id']
-                if not profile_id and len(candidates) == 1:
-                    profile_id = next(iter(candidates))
+                hint = raw.get('profile_hint')
+                hinted = resolve_profile_hint(source.guild, hint)
+                if hinted and not link_id:
+                    # Persist the explicitly supplied username/ID, even if the user renames later.
+                    link_id = hinted.id
+                    await self.member_links.update_one(
+                        {'_id': f"{self.source_id}:{e['day']}:{e['month']}:{e['name_key']}"},
+                        {'$setOnInsert': {'channel_id': self.source_id, 'day': e['day'],
+                                          'month': e['month'], 'name_key': e['name_key'],
+                                          'member_id': link_id, 'updated_at': utcnow(),
+                                          'source': 'explicit_profile_hint'}}, upsert=True)
+                    links[(e['day'], e['month'], e['name_key'])] = link_id
+                profile_id = link_id or (hinted.id if hinted else None)
+                if not profile_id and not hint:
+                    profile_id = e['member_id']
+                    if not profile_id and len(candidates) == 1:
+                        profile_id = next(iter(candidates))
                 if profile_id and not source.guild.get_member(profile_id):
                     # Do not link to someone who is no longer in the guild.
                     profile_id = None
@@ -429,8 +498,15 @@ class BirthdayCog(commands.Cog):
             pending = [r async for r in self.receipts.find({'channel_id': self.source_id,
                        'status': {'$in': ['pending', 'uncertain']}})]
         lines = [f"⚠ {safe(i['reason'])}: {safe(i['text'])} | {i['url']}" for i in review]
-        lines.extend(f"🔗 Не прив'язано профіль: {e['day']:02}.{e['month']:02} {safe(e['name'])} | {e['urls'][0]}"
-                     for e in records if not e.get('profile_member_id'))
+        source = await self.channel(self.source_id)
+        index = self.member_index(source.guild) if source.guild.chunked else {}
+        for e in records:
+            if e.get('profile_member_id'):
+                continue
+            lines.append(f"🔗 Не прив'язано: {e['day']:02}.{e['month']:02} {safe(e['name'])} | {e['urls'][0]}")
+            for m in self.suggested_members(e['name'], source.guild, index):
+                lines.append(f"  Можливий профіль: {safe(m.display_name)} ({safe(m.name)}) https://discord.com/users/{m.id}")
+            lines.append(f"  Підтвердження: !birthdaylink {e['day']:02}.{e['month']:02} {safe(e['name'])} | Discord ID")
         # Detect possible aliases (never merge merely because the date matches).
         for index, a in enumerate(records):
             for b in records[index + 1:]:
@@ -463,17 +539,19 @@ class BirthdayCog(commands.Cog):
         if not await self.authorized(ctx):
             return
         match = DATE_RE.match(value.strip())
-        usage = "Формат: !birthdaylink 17.12 Kuro Миколка | @учасник"
+        usage = "Формат: !birthdaylink 17.12 Kuro Миколка | username або Discord ID"
         if not match:
             return await ctx.send(usage)
         try:
             day, month = parse_date(match)
             name, mention = [clean(x) for x in value.strip()[match.end():].rsplit('|', 1)]
-            user = MENTION_RE.fullmatch(mention)
-            if not key(name) or not user:
+            hint = parse_profile_hint(mention)
+            if not key(name) or not hint:
                 raise ValueError()
-            member = ctx.guild.get_member(int(user[1])) or await ctx.guild.fetch_member(int(user[1]))
-            if member.bot:
+            member = resolve_profile_hint(ctx.guild, hint)
+            if not member and hint.get('id'):
+                member = await ctx.guild.fetch_member(hint['id'])
+            if not member or member.bot:
                 raise ValueError()
         except (ValueError, discord.NotFound, discord.Forbidden):
             return await ctx.send(usage, allowed_mentions=discord.AllowedMentions.none())
@@ -487,7 +565,7 @@ class BirthdayCog(commands.Cog):
                           'name_key': key(name), 'member_id': member.id,
                           'updated_at': utcnow(), 'updated_by': ctx.author.id}},
                 upsert=True)
-        await ctx.send(f"✅ {safe(name)} → {member.mention}", allowed_mentions=discord.AllowedMentions.none())
+        await ctx.send(f"✅ {safe(name)} → {safe(member.display_name)} (https://discord.com/users/{member.id})", allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name='birthdayalias')
     @commands.guild_only()
