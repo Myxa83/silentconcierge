@@ -384,9 +384,12 @@ class VitalnijCog(commands.Cog):
             if newbie and newbie in member.roles:
                 await member.remove_roles(newbie)
             if mode == "guild" and game == "aion":
-                pending_aion = g.get_role(ROLE_AION_PENDING)
-                if pending_aion and pending_aion in member.roles:
-                    await member.remove_roles(pending_aion, reason="Accepted into AION legion")
+                roles_to_remove = [
+                    role for role in member.roles
+                    if role.id in {ROLE_AION_PENDING, ROLE_GUEST}
+                ]
+                if roles_to_remove:
+                    await member.remove_roles(*roles_to_remove, reason="Accepted into AION legion")
         except discord.HTTPException:
             logger.exception("Could not assign nickname or roles for ticket %s", itx.channel_id)
             return await itx.followup.send("❌ Не вдалося змінити нік або ролі. Перевір права бота. Тікет відкритий.", ephemeral=True)
