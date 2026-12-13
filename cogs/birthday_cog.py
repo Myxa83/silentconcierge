@@ -170,6 +170,7 @@ class BirthdayCog(commands.Cog):
         self.aliases = self.db['birthday_aliases']
         self.receipts = self.db['birthday_reminders']
         self.meta = self.db['birthday_meta']
+        self.member_links = self.db['birthday_member_links']
         self.lock = asyncio.Lock()
 
     async def cog_load(self):
@@ -177,6 +178,7 @@ class BirthdayCog(commands.Cog):
             raise RuntimeError('BirthdayCog requires Message Content Intent')
         await self.sources.create_index([('channel_id', 1), ('scan_id', 1)])
         await self.aliases.create_index('channel_id')
+        await self.member_links.create_index('channel_id')
         await self.receipts.create_index([('channel_id', 1), ('status', 1)])
         self.worker.start()
 
@@ -192,6 +194,32 @@ class BirthdayCog(commands.Cog):
             raise RuntimeError(f'BirthdayCog: {channel_id} is not a guild text channel')
         return channel
 
+    @staticmethod
+    def member_index(guild):
+        """Index exact names and pipe-separated guild nickname components."""
+        index = {}
+        for member in guild.members:
+            if member.bot:
+                continue
+            names = {member.name, member.display_name, member.global_name or ''}
+            if member.nick:
+                names.add(member.nick)
+                # Common guild format: [SC] Nick | Ім'я
+                for part in member.nick.split('|'):
+                    names.add(re.sub(r'^\s*\[[^\]]+\]\s*', '', part))
+            for name in names:
+                normalized = key(name)
+                if normalized:
+                    index.setdefault(normalized, set()).add(member.id)
+        return index
+
+    @staticmethod
+    def person_label(entry):
+        member_id = entry.get('profile_member_id')
+        if member_id:
+            return f'<@{member_id}>'
+        return f"{safe(entry['name'])} (Discord-профіль не підтверджено)"
+
     async def scan(self):
         """Full reconciliation; do not delete stale rows after a failed history scan."""
         channel = await self.channel(self.source_id)
@@ -201,6 +229,12 @@ class BirthdayCog(commands.Cog):
         perms = channel.permissions_for(me)
         if not (perms.view_channel and perms.read_message_history):
             raise RuntimeError('Missing View Channel / Read Message History')
+        if not channel.guild.chunked and self.bot.intents.members:
+            try:
+                await channel.guild.chunk(cache=True)
+            except (discord.HTTPException, asyncio.TimeoutError):
+                log.warning('BirthdayCog: member cache is incomplete; automatic name matching skipped')
+        index = self.member_index(channel.guild) if channel.guild.chunked else {}
         scan_id = uuid.uuid4().hex
         count, flagged = 0, 0
         async for message in channel.history(limit=None, oldest_first=True):
@@ -209,6 +243,11 @@ class BirthdayCog(commands.Cog):
             entries, review = parse_message(message.content, message.author.id,
                                             message.author.display_name,
                                             {u.id: u.display_name for u in message.mentions})
+            for entry in entries:
+                candidates = sorted(index.get(entry['name_key'], set()))
+                entry['resolved_member_id'] = (entry['member_id'] or
+                    (candidates[0] if len(candidates) == 1 else None))
+                entry['candidate_member_ids'] = candidates
             if not entries and not review:
                 continue
             await self.sources.replace_one({'_id': str(message.id)}, {
@@ -231,6 +270,11 @@ class BirthdayCog(commands.Cog):
         aliases = {}
         async for a in self.aliases.find({'channel_id': self.source_id}):
             aliases[(a['day'], a['month'], a['alias_key'])] = a
+        links = {}
+        async for link in self.member_links.find({'channel_id': self.source_id}):
+            links[(link['day'], link['month'], link['name_key'])] = link['member_id']
+        source = await self.channel(self.source_id)
+        index = self.member_index(source.guild) if source.guild.chunked else {}
         unique, review = {}, []
         async for src in self.sources.find({'channel_id': self.source_id}):
             for issue in src.get('review', []):
@@ -243,12 +287,26 @@ class BirthdayCog(commands.Cog):
                     e['name_key'] = alias['canonical_key']
                     # Alias explicitly points to the canonical name identity.
                     e['member_id'] = None
+                link_id = links.get((e['day'], e['month'], e['name_key']))
+                candidates = index.get(e['name_key'], set())
+                if alias and not link_id:
+                    link_id = links.get((e['day'], e['month'], raw['name_key']))
+                profile_id = link_id or e['member_id']
+                if not profile_id and len(candidates) == 1:
+                    profile_id = next(iter(candidates))
+                if profile_id and not source.guild.get_member(profile_id):
+                    # Do not link to someone who is no longer in the guild.
+                    profile_id = None
+                e['profile_member_id'] = profile_id
+                # Keep pre-existing receipt identities stable when a profile is linked.
                 identity = f"user:{e['member_id']}" if e['member_id'] else f"name:{e['name_key']}"
                 k = (e['month'], e['day'], identity)
                 if k not in unique:
                     unique[k] = {**e, 'identity': identity, 'urls': [src['message_url']]}
                 else:
                     unique[k]['urls'].append(src['message_url'])
+                    if not unique[k].get('profile_member_id'):
+                        unique[k]['profile_member_id'] = e.get('profile_member_id')
         records = sorted(unique.values(), key=lambda e: (e['month'], e['day'], e['name'].casefold()))
         return records, review
 
@@ -286,10 +344,12 @@ class BirthdayCog(commands.Cog):
             except DuplicateKeyError:
                 continue
             embed = discord.Embed(title='🎂 Наближається день народження!',
-                                  description=f"**Іменинник:** {safe(e['name'])}\n"
+                                  description=f"**Іменинник:** {self.person_label(e)}\n"
                                               f"**Дата:** {date_label(e['day'], e['month'])}\n\n"
                                               "Залишилося **3 дні**. Час підготувати привітання! 🎉",
                                   color=0xD4AF37)
+            if not e.get('profile_member_id') and e.get('urls'):
+                embed.add_field(name='Перевірити запис', value=f"[Оригінальне повідомлення]({e['urls'][0]})", inline=False)
             embed.set_footer(text='Silent Concierge by Myxa | Birthday Reminder')
             try:
                 sent = await target.send(content=role.mention, embed=embed,
@@ -369,6 +429,8 @@ class BirthdayCog(commands.Cog):
             pending = [r async for r in self.receipts.find({'channel_id': self.source_id,
                        'status': {'$in': ['pending', 'uncertain']}})]
         lines = [f"⚠ {safe(i['reason'])}: {safe(i['text'])} | {i['url']}" for i in review]
+        lines.extend(f"🔗 Не прив'язано профіль: {e['day']:02}.{e['month']:02} {safe(e['name'])} | {e['urls'][0]}"
+                     for e in records if not e.get('profile_member_id'))
         # Detect possible aliases (never merge merely because the date matches).
         for index, a in enumerate(records):
             for b in records[index + 1:]:
@@ -392,6 +454,40 @@ class BirthdayCog(commands.Cog):
                 count, flagged = await self.scan()
                 await self.notify()
         await ctx.send(f'✅ Проскановано: {count} записів з датами; {flagged} потребують перевірки.')
+
+    @commands.command(name='birthdaylink')
+    @commands.guild_only()
+    @commands.has_guild_permissions(manage_guild=True)
+    async def birthdaylink(self, ctx, *, value: str):
+        """Bind an existing birthday name to a verified Discord member."""
+        if not await self.authorized(ctx):
+            return
+        match = DATE_RE.match(value.strip())
+        usage = "Формат: !birthdaylink 17.12 Kuro Миколка | @учасник"
+        if not match:
+            return await ctx.send(usage)
+        try:
+            day, month = parse_date(match)
+            name, mention = [clean(x) for x in value.strip()[match.end():].rsplit('|', 1)]
+            user = MENTION_RE.fullmatch(mention)
+            if not key(name) or not user:
+                raise ValueError()
+            member = ctx.guild.get_member(int(user[1])) or await ctx.guild.fetch_member(int(user[1]))
+            if member.bot:
+                raise ValueError()
+        except (ValueError, discord.NotFound, discord.Forbidden):
+            return await ctx.send(usage, allowed_mentions=discord.AllowedMentions.none())
+        async with self.lock:
+            records, _ = await self.collect()
+            if not any((e['day'], e['month'], e['name_key']) == (day, month, key(name)) for e in records):
+                return await ctx.send('Запис не знайдено. Перевір дату та написання імені через !birthdays.')
+            await self.member_links.update_one(
+                {'_id': f'{self.source_id}:{day}:{month}:{key(name)}'},
+                {'$set': {'channel_id': self.source_id, 'day': day, 'month': month,
+                          'name_key': key(name), 'member_id': member.id,
+                          'updated_at': utcnow(), 'updated_by': ctx.author.id}},
+                upsert=True)
+        await ctx.send(f"✅ {safe(name)} → {member.mention}", allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name='birthdayalias')
     @commands.guild_only()
