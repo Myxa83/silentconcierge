@@ -12,7 +12,7 @@ setuptools<70
 wheel
 aiocron
 PyNaCl
-pymongo[srv]
+pymongo[srv]>=4.13
 beautifulsoup4
 opencv-python-headless
 numpy
