@@ -30,6 +30,7 @@ ROLE_SVITOCH = 1383410423704846396
 # Ролі підрозділів
 ROLE_SC = 1468912621737607301  # SilentCove
 ROLE_SCA = 1555954715613732984  # Silent Cove AION
+ROLE_AION_PENDING = 1559500120809283665  # Роль до прийняття в AION
 
 GIF_URL = "https://raw.githubusercontent.com/Myxa83/silentconcierge/main/assets/backgrounds/%D0%97%D0%B0%D0%BF%D0%B8%D1%81%D1%8C_2025_09_25_02_22_16_748.gif"
 
@@ -382,6 +383,10 @@ class VitalnijCog(commands.Cog):
             newbie = g.get_role(ROLE_NEWBIE)
             if newbie and newbie in member.roles:
                 await member.remove_roles(newbie)
+            if mode == "guild" and game == "aion":
+                pending_aion = g.get_role(ROLE_AION_PENDING)
+                if pending_aion and pending_aion in member.roles:
+                    await member.remove_roles(pending_aion, reason="Accepted into AION legion")
         except discord.HTTPException:
             logger.exception("Could not assign nickname or roles for ticket %s", itx.channel_id)
             return await itx.followup.send("❌ Не вдалося змінити нік або ролі. Перевір права бота. Тікет відкритий.", ephemeral=True)
