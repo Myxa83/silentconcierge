@@ -30,6 +30,7 @@ ROLE_SVITOCH = 1383410423704846396
 # Ролі підрозділів
 ROLE_SC = 1468912621737607301  # SilentCove
 ROLE_SCA = 1555954715613732984  # Silent Cove AION
+ROLE_AION_EXTRA = 1473311515619758152  # Додаткова роль учасника AION
 ROLE_AION_PENDING = 1559500120809283665  # Роль до прийняття в AION
 
 GIF_URL = "https://raw.githubusercontent.com/Myxa83/silentconcierge/main/assets/backgrounds/%D0%97%D0%B0%D0%BF%D0%B8%D1%81%D1%8C_2025_09_25_02_22_16_748.gif"
@@ -365,6 +366,8 @@ class VitalnijCog(commands.Cog):
                 clean_fam = re.sub(r"[^A-Za-z0-9]+", "", data["family"]) or data["family"].strip()
             new_nick = f"[{tag}] {clean_fam} | {data['display']}"[:32]
             roles_to_add = [g.get_role(ROLE_RECRUIT), g.get_role(ROLE_SVITOCH), g.get_role(division_role_id)]
+            if game == "aion":
+                roles_to_add.append(g.get_role(ROLE_AION_EXTRA))
         
         elif mode == "friend":
             guild_tag = data.get("guild", "FR")[:4].upper()
