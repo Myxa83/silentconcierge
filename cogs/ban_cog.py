@@ -13,7 +13,7 @@ from data.mongo_store import get_database
 FAREWELL_CHANNEL_ID = 1350571574557675520
 ACCESS_DENIED_ROLE_ID = 1581718864566427892
 ACCESS_DENIED_EXEMPT_ROLES = {1323454517664157736, 1375070910138028044}
-ACCESS_DENIED_REASON = "Access denied: відповідь на питання вступної анкети"
+ACCESS_DENIED_REASON = "На питання «Чий Крим?» обрано відповідь «Російський» (роль Access denied)."
 FAREWELL_COLOR_LEAVE = 0xAAAAAA    # 🚪 Вийшов сам
 FAREWELL_COLOR_KICK = 0xFFA500     # 📤 Вигнали
 FAREWELL_COLOR_BAN = 0xFF0000      # ⛔ Забанено
@@ -137,6 +137,7 @@ class BanCog(commands.Cog):
                     timestamp=discord.utils.utcnow(),
                 )
                 embed.add_field(name="Причина", value=ACCESS_DENIED_REASON, inline=False)
+                embed.add_field(name="Виконавець", value="Silent Concierge", inline=True)
                 embed.add_field(name="Роль", value="Access denied", inline=True)
                 embed.add_field(name="Discord ID", value=str(member.id), inline=True)
                 embed.set_thumbnail(url=get_avatar_url(member))
