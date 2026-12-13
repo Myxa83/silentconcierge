@@ -29,7 +29,6 @@ ROLE_SVITOCH = 1383410423704846396
 
 # Ролі підрозділів
 ROLE_SC = 1468912621737607301  # SilentCove
-ROLE_RC = 1468912036745314440  # RumblingCove
 ROLE_SCA = 1555954715613732984  # Silent Cove AION
 
 GIF_URL = "https://raw.githubusercontent.com/Myxa83/silentconcierge/main/assets/backgrounds/%D0%97%D0%B0%D0%BF%D0%B8%D1%81%D1%8C_2025_09_25_02_22_16_748.gif"
@@ -106,21 +105,6 @@ class WelcomeView(discord.ui.View):
         await itx.response.defer(ephemeral=True)
         await self.cog.create_ticket(itx, "guest", itx.user.display_name, itx.user.display_name, "Guest", game=game)
 
-class AcceptChoiceView(discord.ui.View):
-    def __init__(self, cog, member, data):
-        super().__init__(timeout=60)
-        self.cog = cog
-        self.member = member
-        self.data = data
-
-    @discord.ui.button(label="Прийняти в [SCB]", style=discord.ButtonStyle.success)
-    async def sc(self, itx: discord.Interaction, _):
-        await self.cog.finalize_accept(itx, self.member, self.data, "SCB", ROLE_SC)
-
-    @discord.ui.button(label="Прийняти в [RC]", style=discord.ButtonStyle.primary)
-    async def rc(self, itx: discord.Interaction, _):
-        await self.cog.finalize_accept(itx, self.member, self.data, "RC", ROLE_RC)
-
 class TicketModeratorView(discord.ui.View):
     def __init__(self, cog):
         super().__init__(timeout=None)
@@ -138,10 +122,9 @@ class TicketModeratorView(discord.ui.View):
             member = await itx.guild.fetch_member(int(data["user_id"]))
         except discord.NotFound:
             return await itx.followup.send("Учасник більше не на сервері.", ephemeral=True)
-        if data["type"] == "guild" and data.get("game", "bdo") == "bdo":
-            await itx.followup.send("Оберіть підрозділ:", view=AcceptChoiceView(self.cog, member, data), ephemeral=True)
-        elif data["type"] == "guild":
-            await self.cog.finalize_accept(itx, member, data, "SCA", ROLE_SCA)
+        if data["type"] == "guild":
+            tag, role_id = ("SCA", ROLE_SCA) if data.get("game", "bdo") == "aion" else ("SCB", ROLE_SC)
+            await self.cog.finalize_accept(itx, member, data, tag, role_id)
         else:
             await self.cog.finalize_accept(itx, member, data, None, None)
 
@@ -376,7 +359,7 @@ class VitalnijCog(commands.Cog):
                 tag, division_role_id = "SCA", ROLE_SCA
                 clean_fam = data["family"].strip()
             else:
-                if (tag, division_role_id) not in {("SCB", ROLE_SC), ("RC", ROLE_RC)}:
+                if (tag, division_role_id) != ("SCB", ROLE_SC):
                     return await itx.followup.send("❌ Некоректний підрозділ.", ephemeral=True)
                 clean_fam = re.sub(r"[^A-Za-z0-9]+", "", data["family"]) or data["family"].strip()
             new_nick = f"[{tag}] {clean_fam} | {data['display']}"[:32]
