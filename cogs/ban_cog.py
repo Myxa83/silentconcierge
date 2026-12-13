@@ -11,6 +11,9 @@ from data.mongo_store import get_database
 
 # ===================== КОНФІГУРАЦІЯ =====================
 FAREWELL_CHANNEL_ID = 1350571574557675520
+ACCESS_DENIED_ROLE_ID = 1581718864566427892
+ACCESS_DENIED_EXEMPT_ROLES = {1323454517664157736, 1375070910138028044}
+ACCESS_DENIED_REASON = "Access denied: відповідь на питання вступної анкети"
 FAREWELL_COLOR_LEAVE = 0xAAAAAA    # 🚪 Вийшов сам
 FAREWELL_COLOR_KICK = 0xFFA500     # 📤 Вигнали
 FAREWELL_COLOR_BAN = 0xFF0000      # ⛔ Забанено
@@ -37,6 +40,7 @@ class BanCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self._processed_remove_events: set[str] = set()
+        self._access_denied_inflight: set[tuple[int, int]] = set()
         dbg("✅ BanCog ініціалізовано")
 
     @staticmethod
@@ -89,6 +93,72 @@ class BanCog(commands.Cog):
         if not claimed:
             dbg(f"duplicate remove skipped by MongoDB: {event_key}")
         return claimed
+
+    async def _enforce_access_denied(self, member: discord.Member):
+        """Apply the server's onboarding denial role; never inspect nationality or language."""
+        if member.bot or ACCESS_DENIED_ROLE_ID not in {r.id for r in member.roles}:
+            return
+        event_key = (member.guild.id, member.id)
+        if event_key in self._access_denied_inflight:
+            return
+        self._access_denied_inflight.add(event_key)
+        try:
+            guild = member.guild
+            # Re-check the latest roles before taking an irreversible moderation action.
+            try:
+                member = await guild.fetch_member(member.id)
+            except discord.NotFound:
+                return
+            roles = {r.id for r in member.roles}
+            if ACCESS_DENIED_ROLE_ID not in roles:
+                return
+            if (member.bot or member.id == guild.owner_id
+                    or member.guild_permissions.administrator
+                    or member.guild_permissions.ban_members
+                    or roles.intersection(ACCESS_DENIED_EXEMPT_ROLES)):
+                dbg(f"Access denied skipped for protected member {member.id}")
+                return
+            me = guild.me
+            if me is None or not me.guild_permissions.ban_members or me.top_role <= member.top_role:
+                dbg(f"Access denied: missing ban permission or role hierarchy for {member.id}")
+                return
+            try:
+                await guild.ban(member, reason=ACCESS_DENIED_REASON, delete_message_seconds=0)
+            except discord.HTTPException as exc:
+                dbg(f"Access denied ban failed for {member.id}: {type(exc).__name__}")
+                return
+            dbg(f"Access denied: banned member {member.id} in guild {guild.id}")
+            channel = guild.get_channel(FAREWELL_CHANNEL_ID)
+            if channel is not None:
+                embed = discord.Embed(
+                    title="⛔ Автоматичний бан | Access denied",
+                    description=f"{member.mention} забанений автоматично.",
+                    color=FAREWELL_COLOR_BAN,
+                    timestamp=discord.utils.utcnow(),
+                )
+                embed.add_field(name="Причина", value=ACCESS_DENIED_REASON, inline=False)
+                embed.add_field(name="Роль", value="Access denied", inline=True)
+                embed.add_field(name="Discord ID", value=str(member.id), inline=True)
+                embed.set_thumbnail(url=get_avatar_url(member))
+                embed.set_footer(text="Silent Concierge by Myxa")
+                try:
+                    await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+                except discord.HTTPException:
+                    dbg(f"Access denied: ban succeeded; moderation log failed for {member.id}")
+        finally:
+            self._access_denied_inflight.discard(event_key)
+
+    @commands.Cog.listener()
+    async def on_member_update(self, before: discord.Member, after: discord.Member):
+        before_ids = {r.id for r in before.roles}
+        after_ids = {r.id for r in after.roles}
+        if ACCESS_DENIED_ROLE_ID in after_ids and ACCESS_DENIED_ROLE_ID not in before_ids:
+            await self._enforce_access_denied(after)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        if ACCESS_DENIED_ROLE_ID in {r.id for r in member.roles}:
+            await self._enforce_access_denied(member)
 
     # ---------- ПОДІЇ ----------
 
