@@ -55,9 +55,29 @@ def _get_int_list(name: str) -> list[int]:
             raise RuntimeError(f"{name} must be a comma-separated list of integers")
     return out
 
+# Hosting environment is authoritative for the Discord credential.
+# Local dotenv files remain available as a fallback for development.
+_process_discord_token = os.environ.get("DISCORD_TOKEN")
 _loaded = _load_all()
+if _process_discord_token is not None:
+    os.environ["DISCORD_TOKEN"] = _process_discord_token
 
 DISCORD_TOKEN = _require("DISCORD_TOKEN")
+_token_source = "process environment" if _process_discord_token is not None else "dotenv"
+# Accept accidental matching quotes or the HTTP Authorization scheme prefix.
+_token_cleanup = False
+if len(DISCORD_TOKEN) >= 2 and DISCORD_TOKEN[0] == DISCORD_TOKEN[-1] and DISCORD_TOKEN[0] in ("'", '"'):
+    DISCORD_TOKEN = DISCORD_TOKEN[1:-1].strip()
+    _token_cleanup = True
+if DISCORD_TOKEN.lower().startswith("bot "):
+    DISCORD_TOKEN = DISCORD_TOKEN[4:].strip()
+    _token_cleanup = True
+if not DISCORD_TOKEN:
+    raise RuntimeError("DISCORD_TOKEN is empty after normalization")
+# Never print any part of the credential, or its hash.
+print(f"[AUTH] Discord token source={_token_source}; normalized={_token_cleanup}; "
+      f"three_segments={len(DISCORD_TOKEN.split('.')) == 3}", flush=True)
+del _process_discord_token
 GUILD_ID = _get_int("GUILD_ID", 0)
 APPLICATION_ID = os.getenv("APPLICATION_ID")
 CLIENT_ID = os.getenv("CLIENT_ID")
@@ -86,8 +106,7 @@ TIMEZONES = load_json_optional("timezones.json", {})
 def debug_print():
     print("[env] loaded:", _loaded)
     print("[env] GUILD_ID:", GUILD_ID)
-    token = DISCORD_TOKEN
-    print("[env] TOKEN:", f"{token[:6]}.. ({len(token)} chars)")
+    print("[env] TOKEN: configured" if DISCORD_TOKEN else "[env] TOKEN: missing")
     print("[json] STATUSES keys:", list(STATUSES.keys()) if isinstance(STATUSES, dict) else type(STATUSES).__name__)
     print("[json] STATUS_PHRASES keys:", list(STATUS_PHRASES.keys()) if isinstance(STATUS_PHRASES, dict) else type(STATUS_PHRASES).__name__)
     print("[json] TIMEZONES type:", type(TIMEZONES).__name__)
