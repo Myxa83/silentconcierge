@@ -8,11 +8,13 @@ from pathlib import Path
 import discord
 from discord.ext import commands
 from discord import app_commands
+from data.mongo_store import get_database
 
 logger = logging.getLogger(__name__)
 
 # ============================ IDs / CONFIG ============================
 WELCOME_CHAN = 1420430254375178280
+WELCOME_AION_CHAN = 1581699603487658014
 CATEGORY_TICKETS = 1323454227816906803
 MODLOG_CHAN = 1350571574557675520
 
@@ -28,8 +30,19 @@ ROLE_SVITOCH = 1383410423704846396
 # Ролі підрозділів
 ROLE_SC = 1468912621737607301  # SilentCove
 ROLE_RC = 1468912036745314440  # RumblingCove
+ROLE_SCA = 1555954715613732984  # Silent Cove AION
 
 GIF_URL = "https://raw.githubusercontent.com/Myxa83/silentconcierge/main/assets/backgrounds/%D0%97%D0%B0%D0%BF%D0%B8%D1%81%D1%8C_2025_09_25_02_22_16_748.gif"
+
+AION_GIF_URL = "https://raw.githubusercontent.com/Myxa83/silentconcierge/main/assets/backgrounds/Aion.gif"
+GAMES = {
+    "bdo": {"channel": WELCOME_CHAN, "label": "BDO EU", "gif": GIF_URL},
+    "aion": {"channel": WELCOME_AION_CHAN, "label": "AION2 EU", "gif": AION_GIF_URL},
+}
+TICKET_COLLECTION = "recruitment_tickets"
+
+def game_for_channel(channel_id):
+    return next((game for game, cfg in GAMES.items() if cfg["channel"] == channel_id), None)
 
 # ============================== UI COMPONENTS ================================
 
@@ -37,26 +50,34 @@ class RecruitModal(discord.ui.Modal, title="Анкета в Silent Cove"):
     family = discord.ui.TextInput(label="Family Name", placeholder="Твоє прізвище в грі", required=True)
     display = discord.ui.TextInput(label="Як до тебе звертатися?", placeholder="Твоє ім'я", required=True)
 
-    def __init__(self, cog):
-        super().__init__(timeout=None)
+    def __init__(self, cog, game="bdo"):
+        super().__init__(timeout=None, title=f"Анкета в Silent Cove | {GAMES[game]['label']}")
         self.cog = cog
+        self.game = game
+        if game == "aion":
+            self.family.label = "Нік персонажа"
+            self.family.placeholder = "Твій нік у AION 2"
 
     async def on_submit(self, itx: discord.Interaction):
         await itx.response.defer(ephemeral=True)
-        await self.cog.create_ticket(itx, "guild", self.family.value, self.display.value, "Applicant")
+        await self.cog.create_ticket(itx, "guild", self.family.value, self.display.value, "Applicant", game=self.game)
 
 class FriendModal(discord.ui.Modal, title="Анкета Друга"):
     family = discord.ui.TextInput(label="Family Name", required=True)
     display = discord.ui.TextInput(label="Як до тебе звертатися?", required=True)
     guild = discord.ui.TextInput(label="Твоя гільдія (в грі)", placeholder="Наприклад: Angry Beavers", required=True)
 
-    def __init__(self, cog):
-        super().__init__(timeout=None)
+    def __init__(self, cog, game="bdo"):
+        super().__init__(timeout=None, title=f"Анкета Друга | {GAMES[game]['label']}")
         self.cog = cog
+        self.game = game
+        if game == "aion":
+            self.family.label = "Нік персонажа"
+            self.family.placeholder = "Твій нік у AION 2"
 
     async def on_submit(self, itx: discord.Interaction):
         await itx.response.defer(ephemeral=True)
-        await self.cog.create_ticket(itx, "friend", self.family.value, self.display.value, self.guild.value)
+        await self.cog.create_ticket(itx, "friend", self.family.value, self.display.value, self.guild.value, game=self.game)
 
 class WelcomeView(discord.ui.View):
     def __init__(self, cog):
@@ -65,16 +86,25 @@ class WelcomeView(discord.ui.View):
 
     @discord.ui.button(label="Хочу в гільдію", style=discord.ButtonStyle.success, custom_id="welcome_guild")
     async def g(self, itx: discord.Interaction, _):
-        await itx.response.send_modal(RecruitModal(self.cog))
+        game = game_for_channel(itx.channel_id)
+        if game is None:
+            return await itx.response.send_message("Скористайся вітальним каналом гри.", ephemeral=True)
+        await itx.response.send_modal(RecruitModal(self.cog, game))
 
     @discord.ui.button(label="Друг", style=discord.ButtonStyle.primary, custom_id="welcome_friend")
     async def f(self, itx: discord.Interaction, _):
-        await itx.response.send_modal(FriendModal(self.cog))
+        game = game_for_channel(itx.channel_id)
+        if game is None:
+            return await itx.response.send_message("Скористайся вітальним каналом гри.", ephemeral=True)
+        await itx.response.send_modal(FriendModal(self.cog, game))
 
     @discord.ui.button(label="Ще не визначився", style=discord.ButtonStyle.secondary, custom_id="welcome_guest")
     async def s(self, itx: discord.Interaction, _):
+        game = game_for_channel(itx.channel_id)
+        if game is None:
+            return await itx.response.send_message("Скористайся вітальним каналом гри.", ephemeral=True)
         await itx.response.defer(ephemeral=True)
-        await self.cog.create_ticket(itx, "guest", itx.user.display_name, itx.user.display_name, "Guest")
+        await self.cog.create_ticket(itx, "guest", itx.user.display_name, itx.user.display_name, "Guest", game=game)
 
 class AcceptChoiceView(discord.ui.View):
     def __init__(self, cog, member, data):
@@ -83,9 +113,9 @@ class AcceptChoiceView(discord.ui.View):
         self.member = member
         self.data = data
 
-    @discord.ui.button(label="Прийняти в [SC]", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="Прийняти в [SCB]", style=discord.ButtonStyle.success)
     async def sc(self, itx: discord.Interaction, _):
-        await self.cog.finalize_accept(itx, self.member, self.data, "SC", ROLE_SC)
+        await self.cog.finalize_accept(itx, self.member, self.data, "SCB", ROLE_SC)
 
     @discord.ui.button(label="Прийняти в [RC]", style=discord.ButtonStyle.primary)
     async def rc(self, itx: discord.Interaction, _):
@@ -98,14 +128,21 @@ class TicketModeratorView(discord.ui.View):
 
     @discord.ui.button(label="✅ Прийняти", style=discord.ButtonStyle.success, custom_id="mod_accept")
     async def acc(self, itx: discord.Interaction, _):
-        if not await self.cog.is_moderator(itx.user): return
-        data = json.loads(itx.channel.topic.split("SC_DATA:")[1])
-        member = await itx.guild.fetch_member(data["user_id"])
-        
-        if data["type"] == "guild":
-            await itx.response.send_message("Оберіть підрозділ:", view=AcceptChoiceView(self.cog, member, data), ephemeral=True)
+        if not await self.cog.is_moderator(itx.user):
+            return await itx.response.send_message("⛔ Недостатньо прав.", ephemeral=True)
+        await itx.response.defer(ephemeral=True)
+        data = await self.cog.ticket_data(itx.channel)
+        if not data:
+            return await itx.followup.send("Не вдалося прочитати дані тікета.", ephemeral=True)
+        try:
+            member = await itx.guild.fetch_member(int(data["user_id"]))
+        except discord.NotFound:
+            return await itx.followup.send("Учасник більше не на сервері.", ephemeral=True)
+        if data["type"] == "guild" and data.get("game", "bdo") == "bdo":
+            await itx.followup.send("Оберіть підрозділ:", view=AcceptChoiceView(self.cog, member, data), ephemeral=True)
+        elif data["type"] == "guild":
+            await self.cog.finalize_accept(itx, member, data, "SCA", ROLE_SCA)
         else:
-            await itx.response.defer(ephemeral=True)
             await self.cog.finalize_accept(itx, member, data, None, None)
 
     @discord.ui.button(label="⛔ Бан", style=discord.ButtonStyle.danger, custom_id="mod_ban")
@@ -137,11 +174,62 @@ class VitalnijCog(commands.Cog):
         self.bot.add_view(WelcomeView(self))
         self.bot.add_view(TicketModeratorView(self))
         self._persistent_views_registered = True
-        self._ticket_refresh_task = asyncio.create_task(self.refresh_open_ticket_views())
+        self._ticket_refresh_task = asyncio.create_task(self.refresh_after_ready())
 
     def cog_unload(self):
         if self._ticket_refresh_task is not None:
             self._ticket_refresh_task.cancel()
+
+    @staticmethod
+    def _store_ticket(channel_id, data):
+        get_database()[TICKET_COLLECTION].update_one(
+            {"_id": str(channel_id)}, {"$setOnInsert": {**data, "status": "open"}}, upsert=True)
+
+    @staticmethod
+    def _find_ticket(channel_id):
+        return get_database()[TICKET_COLLECTION].find_one({"_id": str(channel_id)})
+
+    @staticmethod
+    def _mark_ticket(channel_id, status):
+        get_database()[TICKET_COLLECTION].update_one(
+            {"_id": str(channel_id)}, {"$set": {"status": status, "closed_at": discord.utils.utcnow()}})
+
+    async def ticket_data(self, channel):
+        if not isinstance(channel, discord.TextChannel) or channel.category_id != CATEGORY_TICKETS:
+            return None
+        try:
+            data = await asyncio.to_thread(self._find_ticket, channel.id)
+            if data is None and (channel.topic or "").startswith("SC_DATA:"):
+                data = json.loads(channel.topic.split("SC_DATA:", 1)[1])
+                if data.get("type") not in {"guild", "friend", "guest"} or not int(data["user_id"]):
+                    return None
+                data.setdefault("game", "bdo")
+                data["guild_id"] = channel.guild.id
+                await asyncio.to_thread(self._store_ticket, channel.id, data)
+                data = await asyncio.to_thread(self._find_ticket, channel.id)
+            if not data or data.get("status") != "open":
+                return None
+            if data.get("guild_id") != channel.guild.id:
+                return None
+            # Never erase the legacy topic until the Mongo write has succeeded.
+            if (channel.topic or "").startswith("SC_DATA:"):
+                try:
+                    await channel.edit(topic=None, reason="Ticket metadata migrated to MongoDB")
+                except discord.HTTPException:
+                    logger.warning("Could not clear legacy topic for ticket %s", channel.id)
+            return data
+        except Exception:
+            logger.exception("Ticket metadata unavailable for channel %s", channel.id)
+            return None
+
+    async def refresh_after_ready(self):
+        await self.bot.wait_until_ready()
+        await self.refresh_open_ticket_views()
+        for game in GAMES:
+            try:
+                await self.publish_welcome(game)
+            except Exception:
+                logger.exception("Could not refresh welcome for %s", game)
 
     async def refresh_open_ticket_views(self):
         # Existing messages do not gain a new button just by registering a view.
@@ -150,7 +238,7 @@ class VitalnijCog(commands.Cog):
         if not isinstance(category, discord.CategoryChannel) or self.bot.user is None:
             return
         for channel in category.text_channels:
-            if not (channel.topic or "").startswith("SC_DATA:"):
+            if not await self.ticket_data(channel):
                 continue
             try:
                 async for message in channel.history(limit=50, oldest_first=True):
@@ -166,15 +254,12 @@ class VitalnijCog(commands.Cog):
                 logger.warning("Could not refresh ticket %s", channel.id, exc_info=True)
 
     async def is_moderator(self, user: discord.Member) -> bool:
-        return any(r.id in {ROLE_MODERATOR, ROLE_LEADER} for r in user.roles)
+        return isinstance(user, discord.Member) and any(r.id in {ROLE_MODERATOR, ROLE_LEADER} for r in user.roles)
 
-    @app_commands.command(name="send_welcome", description="Надіслати вітальний ембед Silent Cove")
-    async def send_welcome(self, itx: discord.Interaction):
-        if not itx.user.guild_permissions.administrator: return
-        
-        ch = itx.guild.get_channel(WELCOME_CHAN)
+    def welcome_embed(self, game):
+        cfg = GAMES[game]
         e = discord.Embed(
-            title="<a:SilentCove:1425637670197133444> · Ласкаво просимо до Silent Cove",
+            title=f"<a:SilentCove:1425637670197133444> · Ласкаво просимо до Silent Cove в {cfg['label']}",
             description=(
                 "Ми раді тебе бачити у нас на сервері.\n"
                 "Це наша Тиха Затока, у якій ми будуємо\n"
@@ -185,32 +270,77 @@ class VitalnijCog(commands.Cog):
             ),
             color=discord.Color.dark_teal(),
         )
-        e.set_image(url=GIF_URL)
-        
-        # Аватарка БОТА у футері
-        bot_avatar = self.bot.user.display_avatar.url if self.bot.user else None
-        e.set_footer(text="Silent Concierge by Myxa", icon_url=bot_avatar)
+        e.set_image(url=cfg["gif"])
+        e.set_footer(text="Silent Concierge by Myxa",
+                     icon_url=self.bot.user.display_avatar.url if self.bot.user else None)
+        return e
 
-        await ch.send(embed=e, view=WelcomeView(self))
-        await itx.response.send_message("✅ Вітальне повідомлення надіслано.", ephemeral=True)
+    async def publish_welcome(self, game):
+        channel_id = GAMES[game]["channel"]
+        ch = self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
+        if not isinstance(ch, discord.TextChannel):
+            raise RuntimeError("Welcome channel is not a text channel")
+        embed = self.welcome_embed(game)
+        view = WelcomeView(self)
+        # Edit the existing bot message in place instead of duplicating it on restart.
+        async for message in ch.history(limit=None):
+            if message.author.id != self.bot.user.id:
+                continue
+            ids = {getattr(component, "custom_id", None)
+                   for row in message.components for component in row.children}
+            if {"welcome_guild", "welcome_friend", "welcome_guest"}.issubset(ids):
+                if not message.embeds or message.embeds[0].to_dict() != embed.to_dict():
+                    await message.edit(embed=embed, view=view)
+                logger.info("Welcome %s available in channel %s", game, ch.id)
+                return
+        await ch.send(embed=embed, view=view)
+        logger.info("Welcome %s created in channel %s", game, ch.id)
 
-    async def create_ticket(self, itx, typ, family, display, guild_name):
+    @app_commands.command(name="send_welcome", description="Оновити вітальні ембеди BDO та AION")
+    async def send_welcome(self, itx: discord.Interaction):
+        if not isinstance(itx.user, discord.Member) or not itx.user.guild_permissions.administrator:
+            return await itx.response.send_message("⛔ Недостатньо прав.", ephemeral=True)
+        await itx.response.defer(ephemeral=True)
+        results = []
+        for game, cfg in GAMES.items():
+            try:
+                await self.publish_welcome(game)
+                results.append(f"✅ {cfg['label']}")
+            except Exception:
+                logger.exception("Welcome update failed: %s", game)
+                results.append(f"❌ {cfg['label']}")
+        await itx.followup.send("\n".join(results), ephemeral=True)
+
+    async def create_ticket(self, itx, typ, family, display, guild_name, *, game="bdo"):
         g = itx.guild
         cat = g.get_channel(CATEGORY_TICKETS)
+        moderator_role = g.get_role(ROLE_MODERATOR)
+        if not isinstance(cat, discord.CategoryChannel) or moderator_role is None:
+            return await itx.followup.send("❌ Налаштування тікетів неповні. Звернись до модератора.", ephemeral=True)
         ch = await g.create_text_channel(
-            name=f"{typ}-{itx.user.name}",
+            name=f"{game}-{typ}-{itx.user.name}"[:100],
             category=cat,
             overwrites={
                 g.default_role: discord.PermissionOverwrite(view_channel=False),
                 itx.user: discord.PermissionOverwrite(view_channel=True, send_messages=True),
-                g.get_role(ROLE_MODERATOR): discord.PermissionOverwrite(view_channel=True)
+                moderator_role: discord.PermissionOverwrite(view_channel=True),
+                g.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
             }
         )
-        meta = {"user_id": itx.user.id, "type": typ, "family": family, "display": display, "guild": guild_name}
-        await ch.edit(topic=f"SC_DATA:{json.dumps(meta, ensure_ascii=False)}")
+        meta = {"user_id": itx.user.id, "type": typ, "family": family, "display": display,
+                "guild": guild_name, "game": game, "guild_id": g.id}
+        try:
+            await asyncio.to_thread(self._store_ticket, ch.id, meta)
+        except Exception:
+            logger.exception("Could not save new ticket %s", ch.id)
+            try:
+                await ch.delete(reason="Ticket database write failed")
+            except discord.HTTPException:
+                pass
+            return await itx.followup.send("❌ Не вдалося зберегти заявку. Спробуй пізніше.", ephemeral=True)
 
-        info = discord.Embed(title=f"🎫 Нова заявка: {typ}", color=discord.Color.blue())
-        info.add_field(name="Family Name", value=family, inline=True)
+        info = discord.Embed(title=f"🎫 Нова заявка: {typ} | {GAMES[game]['label']}", color=discord.Color.blue())
+        info.add_field(name="Нік персонажа" if game == "aion" else "Family Name", value=family, inline=True)
         info.add_field(name="Нік", value=display, inline=True)
         info.add_field(name="Гільдія", value=guild_name, inline=False)
         
@@ -218,53 +348,65 @@ class VitalnijCog(commands.Cog):
         await itx.followup.send(f"✅ Тікет відкрито: {ch.mention}", ephemeral=True)
 
     async def finalize_accept(self, itx, member, data, tag, division_role_id):
+        if not await self.is_moderator(itx.user):
+            if itx.response.is_done():
+                return await itx.followup.send("⛔ Недостатньо прав.", ephemeral=True)
+            return await itx.response.send_message("⛔ Недостатньо прав.", ephemeral=True)
+        if not itx.response.is_done():
+            await itx.response.defer(ephemeral=True)
         g = itx.guild
         mode = data["type"]
+        game = data.get("game", "bdo")
         roles_to_add = []
+        new_nick = None
 
         if mode == "guild":
-            clean_fam = re.sub(r"[^A-Za-z0-9]+", "", data["family"])
+            if game == "aion":
+                tag, division_role_id = "SCA", ROLE_SCA
+                clean_fam = data["family"].strip()
+            else:
+                if (tag, division_role_id) not in {("SCB", ROLE_SC), ("RC", ROLE_RC)}:
+                    return await itx.followup.send("❌ Некоректний підрозділ.", ephemeral=True)
+                clean_fam = re.sub(r"[^A-Za-z0-9]+", "", data["family"]) or data["family"].strip()
             new_nick = f"[{tag}] {clean_fam} | {data['display']}"[:32]
-            try: await member.edit(nick=new_nick)
-            except: pass
             roles_to_add = [g.get_role(ROLE_RECRUIT), g.get_role(ROLE_SVITOCH), g.get_role(division_role_id)]
         
         elif mode == "friend":
             guild_tag = data.get("guild", "FR")[:4].upper()
             new_nick = f"[{guild_tag}] {data['display']}"[:32]
-            try: await member.edit(nick=new_nick)
-            except: pass
             roles_to_add = [g.get_role(ROLE_FRIEND)]
         
         elif mode == "guest":
             roles_to_add = [g.get_role(ROLE_GUEST)]
 
-        await member.add_roles(*[r for r in roles_to_add if r])
-        
-        newbie = g.get_role(ROLE_NEWBIE)
-        if newbie in member.roles: await member.remove_roles(newbie)
+        if any(r is None for r in roles_to_add):
+            return await itx.followup.send("❌ Не знайдено необхідну роль. Тікет залишено відкритим.", ephemeral=True)
+        try:
+            if new_nick is not None:
+                await member.edit(nick=new_nick)
+            await member.add_roles(*roles_to_add)
+            newbie = g.get_role(ROLE_NEWBIE)
+            if newbie and newbie in member.roles:
+                await member.remove_roles(newbie)
+        except discord.HTTPException:
+            logger.exception("Could not assign nickname or roles for ticket %s", itx.channel_id)
+            return await itx.followup.send("❌ Не вдалося змінити нік або ролі. Перевір права бота. Тікет відкритий.", ephemeral=True)
 
         await self.log_action("Тікет прийнято", f"Учасник: {member.mention}\nРежим: {mode}\nТег: {tag or '—'}", discord.Color.green(), moderator=itx.user)
         
         await itx.channel.send("✅ Виконано. Канал закриється через 5 секунд.")
         await asyncio.sleep(5)
         await itx.channel.delete()
+        await asyncio.to_thread(self._mark_ticket, itx.channel_id, "accepted")
 
     async def close_ticket(self, itx):
         channel = itx.channel
-        if (not isinstance(channel, discord.TextChannel)
-                or channel.category_id != CATEGORY_TICKETS
-                or not (channel.topic or "").startswith("SC_DATA:")):
-            await itx.response.send_message("Це не канал тікета.", ephemeral=True)
-            return
-        try:
-            data = json.loads(channel.topic.split("SC_DATA:", 1)[1])
-            user_id = int(data["user_id"])
-        except (ValueError, KeyError, TypeError):
-            await itx.response.send_message("Не вдалося прочитати дані тікета.", ephemeral=True)
-            return
-
         await itx.response.defer(ephemeral=True)
+        data = await self.ticket_data(channel)
+        if not data:
+            return await itx.followup.send("Це не канал тікета або дані недоступні.", ephemeral=True)
+        user_id = int(data["user_id"])
+
         try:
             await channel.delete(reason=f"Тікет закрито без бану модератором {itx.user.id}")
         except discord.NotFound:
@@ -273,6 +415,7 @@ class VitalnijCog(commands.Cog):
             await itx.followup.send("❌ Не вдалося видалити тікет. Перевір права бота.", ephemeral=True)
             return
 
+        await asyncio.to_thread(self._mark_ticket, channel.id, "closed")
         # No ban, kick, nickname or role changes. The applicant can apply again.
         try:
             await self.log_action(
@@ -285,11 +428,14 @@ class VitalnijCog(commands.Cog):
             logger.warning("Could not log closed ticket %s", channel.id, exc_info=True)
 
     async def ban_member(self, itx):
-        data = json.loads(itx.channel.topic.split("SC_DATA:")[1])
-        member = await itx.guild.fetch_member(data["user_id"])
+        data = await self.ticket_data(itx.channel)
+        if not data:
+            return await itx.followup.send("Дані тікета недоступні.", ephemeral=True)
+        member = await itx.guild.fetch_member(int(data["user_id"]))
         await itx.guild.ban(member, reason="Бан через систему тікетів")
         await self.log_action("Бан", f"Забанено: {member.mention}\nРежим: {data.get('type', '—')}", discord.Color.red(), moderator=itx.user)
         await itx.channel.delete()
+        await asyncio.to_thread(self._mark_ticket, itx.channel_id, "banned")
 
     async def log_action(self, title, desc, color, *, moderator):
         log_ch = self.bot.get_channel(MODLOG_CHAN)
