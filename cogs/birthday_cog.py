@@ -9,6 +9,8 @@ import hashlib
 import logging
 import os
 import re
+import sys
+import json
 import unicodedata
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -23,6 +25,34 @@ log = logging.getLogger(__name__)
 SOURCE_CHANNEL_ID = 1407676902465998929
 ROLE_ID = 1375070910138028044
 LONDON = ZoneInfo("Europe/London")
+# OCR runs out of process to release its model memory after each screenshot.
+# Only the ASCII username is needed, never the screenshot's full contents.
+OCR_SCRIPT = r"""
+import io
+import json
+import sys
+import numpy as np
+from PIL import Image
+from rapidocr import RapidOCR
+
+Image.MAX_IMAGE_PIXELS = 16000000
+with Image.open(io.BytesIO(sys.stdin.buffer.read())) as im:
+    if im.width * im.height > 16000000:
+        raise ValueError("Image too large")
+    im = im.convert("RGB")
+    im.thumbnail((1200, 1200))
+    image = np.asarray(im)[:, :, ::-1].copy()
+engine = RapidOCR(params={
+    "Global.use_cls": False,
+    "Global.max_side_len": 1200,
+    "EngineConfig.onnxruntime.intra_op_num_threads": 1,
+    "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+})
+result = engine(image)
+texts = result.txts if result.txts is not None else ()
+scores = result.scores if result.scores is not None else ()
+print(json.dumps([[str(t), float(s)] for t, s in zip(texts, scores)]))
+"""
 MONTHS_UA = ("січня", "лютого", "березня", "квітня", "травня", "червня",
              "липня", "серпня", "вересня", "жовтня", "листопада", "грудня")
 MONTH_GROUPS = (
@@ -205,6 +235,7 @@ class BirthdayCog(commands.Cog):
         self.receipts = self.db['birthday_reminders']
         self.meta = self.db['birthday_meta']
         self.member_links = self.db['birthday_member_links']
+        self.ocr_cache = self.db['birthday_ocr_cache']
         self.lock = asyncio.Lock()
 
     async def cog_load(self):
@@ -213,6 +244,7 @@ class BirthdayCog(commands.Cog):
         await self.sources.create_index([('channel_id', 1), ('scan_id', 1)])
         await self.aliases.create_index('channel_id')
         await self.member_links.create_index('channel_id')
+        await self.ocr_cache.create_index('channel_id')
         await self.receipts.create_index([('channel_id', 1), ('status', 1)])
         self.worker.start()
 
@@ -272,6 +304,91 @@ class BirthdayCog(commands.Cog):
             return f'<@{member_id}>'
         return f"{safe(entry['name'])} (Discord-профіль не підтверджено)"
 
+    @staticmethod
+    def image_attachments(message):
+        return [a for a in message.attachments
+                if (a.content_type or '').split(';')[0] in
+                ('image/png', 'image/jpeg', 'image/webp') or
+                a.filename.lower().endswith(('.png', '.jpg', '.jpeg', '.webp'))]
+
+    async def screenshot_matches(self, attachment, guild, budget):
+        """Return (matched exact usernames, completed); cache IDs only."""
+        cache_id = str(attachment.id)
+        cached = await self.ocr_cache.find_one({'_id': cache_id})
+        if cached:
+            if cached.get('status') == 'done':
+                return set(cached.get('member_ids', [])), True
+            retry = cached.get('retry_at')
+            if retry:
+                if retry.tzinfo is None:
+                    retry = retry.replace(tzinfo=timezone.utc)
+                if retry > utcnow():
+                    return set(), False
+        if not guild.chunked or budget[0] <= 0:
+            return set(), False
+        if attachment.size > 8 * 1024 * 1024:
+            return set(), True
+        budget[0] -= 1
+        proc = None
+        try:
+            data = await asyncio.wait_for(attachment.read(), timeout=20)
+            if len(data) > 8 * 1024 * 1024:
+                return set(), True
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, '-c', OCR_SCRIPT,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                env={**os.environ, 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1'})
+            stdout, _ = await asyncio.wait_for(proc.communicate(data), timeout=90)
+            if proc.returncode:
+                raise RuntimeError(f'OCR subprocess exit {proc.returncode}')
+            lines = json.loads(stdout.decode('utf-8').strip().splitlines()[-1])
+            usernames = {m.name.casefold(): m.id for m in guild.members if not m.bot}
+            ids = set()
+            for line, confidence in lines:
+                # A complete high-confidence username line, not an arbitrary word in prose.
+                value = line.strip().removeprefix('@').casefold()
+                if confidence >= 0.90 and len(value) >= 4 and USERNAME_RE.fullmatch(value):
+                    if value in usernames:
+                        ids.add(usernames[value])
+            await self.ocr_cache.replace_one({'_id': cache_id}, {
+                '_id': cache_id, 'channel_id': self.source_id,
+                'status': 'done', 'member_ids': sorted(ids), 'updated_at': utcnow(),
+            }, upsert=True)
+            return ids, True
+        except asyncio.CancelledError:
+            if proc and proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            raise
+        except Exception as exc:
+            if proc and proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            log.warning('BirthdayCog OCR failed for attachment %s: %s', cache_id, type(exc).__name__)
+            await self.ocr_cache.replace_one({'_id': cache_id}, {
+                '_id': cache_id, 'channel_id': self.source_id, 'status': 'retry',
+                'retry_at': utcnow() + timedelta(minutes=30),
+            }, upsert=True)
+            return set(), False
+
+    async def apply_screenshots(self, entry, message, guild, budget):
+        # Do not replace a direct mention, self-date, or explicit username/ID.
+        if entry.get('member_id') or entry.get('profile_hint'):
+            return
+        ids = set(entry.get('ocr_candidate_ids', []))
+        complete = entry.get('ocr_complete', True)
+        for attachment in self.image_attachments(message):
+            matches, done = await self.screenshot_matches(attachment, guild, budget)
+            ids.update(matches)
+            complete = complete and done
+        # Staff often include a screenshot of their own original birthday post.
+        # Their own profile is not a candidate for somebody else's date.
+        ids.discard(message.author.id)
+        entry['ocr_candidate_ids'] = sorted(ids)
+        entry['ocr_complete'] = complete
+        entry['ocr_member_id'] = next(iter(ids)) if complete and len(ids) == 1 else None
+
     async def scan(self):
         """Full reconciliation; do not delete stale rows after a failed history scan."""
         channel = await self.channel(self.source_id)
@@ -289,12 +406,48 @@ class BirthdayCog(commands.Cog):
         index = self.member_index(channel.guild) if channel.guild.chunked else {}
         scan_id = uuid.uuid4().hex
         count, flagged = 0, 0
+        ocr_budget = [3]
+        pending_by_author = {}
+        pending_by_message = {}
         async for message in channel.history(limit=None, oldest_first=True):
             if message.author.bot or message.webhook_id:
                 continue
             entries, review = parse_message(message.content, message.author.id,
                                             message.author.display_name,
                                             {u.id: u.display_name for u in message.mentions})
+            attachments = self.image_attachments(message)
+            if len(entries) == 1:
+                if attachments:
+                    await self.apply_screenshots(entries[0], message, channel.guild, ocr_budget)
+                pending = {'id': str(message.id), 'entry': entries[0],
+                           'author': message.author.id, 'time': message.created_at}
+                pending_by_author[message.author.id] = pending
+                pending_by_message[message.id] = pending
+            elif entries:
+                # Multiple birthdays cannot be linked safely to an unspecified screenshot.
+                pending_by_author.pop(message.author.id, None)
+                if attachments:
+                    review.append({'line': 0, 'text': 'Скріншот з кількома датами',
+                                   'reason': 'Неможливо визначити, чий профіль'})
+            elif attachments:
+                ref = message.reference
+                pending = pending_by_message.get(ref.message_id) if ref and ref.message_id else None
+                if pending is None:
+                    pending = pending_by_author.get(message.author.id)
+                    if pending and message.created_at - pending['time'] > timedelta(minutes=10):
+                        pending = None
+                    # A separate uncaptioned image or image caption matching the recorded name.
+                    if pending and message.content.strip() and key(message.content) != pending['entry']['name_key']:
+                        pending = None
+                if pending and pending['author'] == message.author.id:
+                    await self.apply_screenshots(pending['entry'], message, channel.guild, ocr_budget)
+                    await self.sources.update_one({'_id': pending['id'], 'scan_id': scan_id},
+                                                  {'$set': {'entries': [pending['entry']]}})
+                else:
+                    review.append({'line': 0, 'text': 'Скріншот без однозначного запису дати',
+                                   'reason': 'Додайте фото до запису або відповіддю на нього'})
+            elif message.content.strip():
+                pending_by_author.pop(message.author.id, None)
             for entry in entries:
                 candidates = sorted(index.get(entry['name_key'], set()))
                 hint = entry.get('profile_hint')
@@ -318,6 +471,7 @@ class BirthdayCog(commands.Cog):
         await self.meta.update_one({'_id': f'scan:{self.source_id}'}, {'$set': {
             'last_scan_at': utcnow(), 'entry_count': count, 'review_count': flagged,
         }}, upsert=True)
+        log.info('BirthdayCog scan complete: %s records, %s review items', count, flagged)
         return count, flagged
 
     async def collect(self):
@@ -360,6 +514,10 @@ class BirthdayCog(commands.Cog):
                     links[(e['day'], e['month'], e['name_key'])] = link_id
                 profile_id = link_id or (hinted.id if hinted else None)
                 if not profile_id and not hint:
+                    ocr_id = raw.get('ocr_member_id')
+                    if ocr_id and source.guild.get_member(ocr_id):
+                        profile_id = ocr_id
+                if not profile_id and not hint and not raw.get('ocr_candidate_ids'):
                     profile_id = e['member_id']
                     if not profile_id and len(candidates) == 1:
                         profile_id = next(iter(candidates))
@@ -504,6 +662,13 @@ class BirthdayCog(commands.Cog):
             if e.get('profile_member_id'):
                 continue
             lines.append(f"🔗 Не прив'язано: {e['day']:02}.{e['month']:02} {safe(e['name'])} | {e['urls'][0]}")
+            screenshot_ids = e.get('ocr_candidate_ids', [])
+            if screenshot_ids:
+                lines.append("  Можливі профілі зі скріншота (потребують підтвердження):")
+                for uid in screenshot_ids:
+                    m = source.guild.get_member(uid)
+                    if m:
+                        lines.append(f"  {safe(m.display_name)} ({safe(m.name)}) https://discord.com/users/{uid}")
             for m in self.suggested_members(e['name'], source.guild, index):
                 lines.append(f"  Можливий профіль: {safe(m.display_name)} ({safe(m.name)}) https://discord.com/users/{m.id}")
             lines.append(f"  Підтвердження: !birthdaylink {e['day']:02}.{e['month']:02} {safe(e['name'])} | Discord ID")
