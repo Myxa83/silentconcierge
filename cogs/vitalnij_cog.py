@@ -197,30 +197,41 @@ class VitalnijCog(commands.Cog):
     async def ticket_data(self, channel):
         if not isinstance(channel, discord.TextChannel) or channel.category_id != CATEGORY_TICKETS:
             return None
+        legacy = None
+        if (channel.topic or "").startswith("SC_DATA:"):
+            try:
+                legacy = json.loads(channel.topic.split("SC_DATA:", 1)[1])
+                if legacy.get("type") not in {"guild", "friend", "guest"} or not int(legacy["user_id"]):
+                    legacy = None
+                else:
+                    legacy.setdefault("game", "bdo")
+                    legacy["guild_id"] = channel.guild.id
+            except (ValueError, TypeError, KeyError, AttributeError):
+                legacy = None
         try:
             data = await asyncio.to_thread(self._find_ticket, channel.id)
-            if data is None and (channel.topic or "").startswith("SC_DATA:"):
-                data = json.loads(channel.topic.split("SC_DATA:", 1)[1])
-                if data.get("type") not in {"guild", "friend", "guest"} or not int(data["user_id"]):
-                    return None
-                data.setdefault("game", "bdo")
-                data["guild_id"] = channel.guild.id
-                await asyncio.to_thread(self._store_ticket, channel.id, data)
+            if data is None and legacy:
+                await asyncio.to_thread(self._store_ticket, channel.id, legacy)
                 data = await asyncio.to_thread(self._find_ticket, channel.id)
-            if not data or data.get("status") != "open":
+            if not data or data.get("status") != "open" or data.get("guild_id") != channel.guild.id:
                 return None
-            if data.get("guild_id") != channel.guild.id:
-                return None
-            # Never erase the legacy topic until the Mongo write has succeeded.
-            if (channel.topic or "").startswith("SC_DATA:"):
+            if legacy:
                 try:
                     await channel.edit(topic=None, reason="Ticket metadata migrated to MongoDB")
                 except discord.HTTPException:
                     logger.warning("Could not clear legacy topic for ticket %s", channel.id)
             return data
         except Exception:
-            logger.exception("Ticket metadata unavailable for channel %s", channel.id)
-            return None
+            # Keep old tickets usable if the database is temporarily unavailable.
+            # Never remove their topic without a successful durable Mongo write.
+            logger.warning("Ticket database unavailable for %s; legacy fallback=%s", channel.id, bool(legacy))
+            return legacy
+
+    async def mark_ticket_safe(self, channel_id, status):
+        try:
+            await asyncio.to_thread(self._mark_ticket, channel_id, status)
+        except Exception:
+            logger.warning("Could not update ticket status %s in MongoDB", channel_id)
 
     async def refresh_after_ready(self):
         await self.bot.wait_until_ready()
@@ -397,7 +408,7 @@ class VitalnijCog(commands.Cog):
         await itx.channel.send("✅ Виконано. Канал закриється через 5 секунд.")
         await asyncio.sleep(5)
         await itx.channel.delete()
-        await asyncio.to_thread(self._mark_ticket, itx.channel_id, "accepted")
+        await self.mark_ticket_safe(itx.channel_id, "accepted")
 
     async def close_ticket(self, itx):
         channel = itx.channel
@@ -415,7 +426,7 @@ class VitalnijCog(commands.Cog):
             await itx.followup.send("❌ Не вдалося видалити тікет. Перевір права бота.", ephemeral=True)
             return
 
-        await asyncio.to_thread(self._mark_ticket, channel.id, "closed")
+        await self.mark_ticket_safe(channel.id, "closed")
         # No ban, kick, nickname or role changes. The applicant can apply again.
         try:
             await self.log_action(
@@ -435,7 +446,7 @@ class VitalnijCog(commands.Cog):
         await itx.guild.ban(member, reason="Бан через систему тікетів")
         await self.log_action("Бан", f"Забанено: {member.mention}\nРежим: {data.get('type', '—')}", discord.Color.red(), moderator=itx.user)
         await itx.channel.delete()
-        await asyncio.to_thread(self._mark_ticket, itx.channel_id, "banned")
+        await self.mark_ticket_safe(itx.channel_id, "banned")
 
     async def log_action(self, title, desc, color, *, moderator):
         log_ch = self.bot.get_channel(MODLOG_CHAN)
