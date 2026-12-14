@@ -4,14 +4,16 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from datetime import datetime, timezone
 from typing import Optional
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 from discord.http import Route
 
-from data.mongo_store import load_state, save_state
+from data.mongo_store import get_database
 
 
 STATE_COLLECTION = "tempvoice_state"
@@ -107,14 +109,17 @@ class TempVoiceCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         self._lock = asyncio.Lock()
-        self._state = self._load_state()
+        self._state = {"channels": {}}
+        self._state_loaded = False
+        self._audit_recovery_at = 0.0
+        self.cleanup_task.start()
+
+    def cog_unload(self) -> None:
+        self.cleanup_task.cancel()
 
     def _load_state(self) -> dict:
-        raw = load_state(
-            STATE_COLLECTION,
-            {"channels": {}},
-            document_id=STATE_DOCUMENT_ID,
-        )
+        doc = get_database()[STATE_COLLECTION].find_one({"_id": STATE_DOCUMENT_ID})
+        raw = doc.get("data", {}) if doc else {}
 
         if not isinstance(raw, dict):
             raw = {}
@@ -131,12 +136,49 @@ class TempVoiceCog(commands.Cog):
 
         return {"channels": clean_channels}
 
-    def _save_state(self) -> None:
-        save_state(
-            STATE_COLLECTION,
-            self._state,
-            document_id=STATE_DOCUMENT_ID,
-        )
+    async def _ensure_state(self) -> bool:
+        if self._state_loaded:
+            return True
+        try:
+            self._state = await asyncio.to_thread(self._load_state)
+            self._state_loaded = True
+            print(f"[TEMPVOICE][STATE] loaded={len(self.channels)}")
+            return True
+        except Exception as error:
+            print(f"[TEMPVOICE][STATE][ERROR] {type(error).__name__}")
+            return False
+
+    async def _store_channel(self, channel_id: int, owner_id: int) -> bool:
+        try:
+            await asyncio.to_thread(
+                get_database()[STATE_COLLECTION].update_one,
+                {"_id": STATE_DOCUMENT_ID},
+                {"$set": {f"data.channels.{channel_id}": owner_id,
+                          "updated_at": datetime.now(timezone.utc)}},
+                upsert=True,
+            )
+            self.channels[str(channel_id)] = owner_id
+            return True
+        except Exception as error:
+            print(f"[TEMPVOICE][STATE][ERROR] save channel={channel_id}: {type(error).__name__}")
+            return False
+
+    async def _forget_channel(self, channel_id: int) -> None:
+        try:
+            await asyncio.to_thread(
+                get_database()[STATE_COLLECTION].update_one,
+                {"_id": STATE_DOCUMENT_ID},
+                {"$unset": {f"data.channels.{channel_id}": ""},
+                 "$set": {"updated_at": datetime.now(timezone.utc)}},
+            )
+        except Exception as error:
+            print(f"[TEMPVOICE][STATE][ERROR] forget channel={channel_id}: {type(error).__name__}")
+            return
+        self.channels.pop(str(channel_id), None)
+
+    @staticmethod
+    def _empty(channel: discord.VoiceChannel) -> bool:
+        return not channel.members and not channel.voice_states
 
     @property
     def channels(self) -> dict[str, int]:
@@ -228,8 +270,7 @@ class TempVoiceCog(commands.Cog):
             )
             return
 
-        self.channels.pop(str(channel_id), None)
-        self._save_state()
+        await self._forget_channel(channel_id)
 
     async def create_room(
         self,
@@ -264,6 +305,11 @@ class TempVoiceCog(commands.Cog):
             return
 
         async with self._lock:
+            if not await self._ensure_state():
+                await interaction.response.send_message(
+                    "База тимчасових кімнат недоступна. Спробуй пізніше.", ephemeral=True,
+                )
+                return
             existing = self._find_owned_channel(member.guild, member.id)
             if existing is not None:
                 await interaction.response.send_message(
@@ -310,8 +356,12 @@ class TempVoiceCog(commands.Cog):
                 )
                 return
 
-            self.channels[str(channel.id)] = member.id
-            self._save_state()
+            if not await self._store_channel(channel.id, member.id):
+                await self._delete_temp_channel(channel, reason="Temporary voice state could not be saved")
+                await interaction.response.send_message(
+                    "Не вдалося зберегти кімнату в базі. Спробуй пізніше.", ephemeral=True,
+                )
+                return
 
             status_ok = True
             if status:
@@ -547,31 +597,71 @@ class TempVoiceCog(commands.Cog):
         )
         await interaction.followup.send("Кімнату видалено.", ephemeral=True)
 
-    @commands.Cog.listener()
-    async def on_ready(self) -> None:
-        changed = False
-
-        for guild in self.bot.guilds:
-            for channel_id, owner_id in list(self.channels.items()):
-                try:
-                    channel = guild.get_channel(int(channel_id))
-                except (TypeError, ValueError):
-                    channel = None
-
-                if channel is None or not isinstance(channel, discord.VoiceChannel):
-                    self.channels.pop(channel_id, None)
-                    changed = True
+    async def _recover_from_audit(self, guild: discord.Guild) -> None:
+        """Recover only rooms provably created by this bot, never by name alone."""
+        category = self._get_category(guild)
+        if category is None or self.bot.user is None:
+            return
+        unknown = {
+            ch.id: ch for ch in category.voice_channels
+            if ch.id != TEMPLATE_VOICE_CHANNEL_ID and not self._is_temp_channel(ch)
+        }
+        if not unknown:
+            return
+        try:
+            async for entry in guild.audit_logs(
+                limit=500,
+                action=discord.AuditLogAction.channel_create,
+                user=self.bot.user,
+            ):
+                channel_id = getattr(entry.target, "id", None)
+                if channel_id not in unknown:
                     continue
+                match = re.fullmatch(r"Temporary voice created by .* \((\d+)\)", entry.reason or "")
+                if not match:
+                    continue
+                if await self._store_channel(channel_id, int(match.group(1))):
+                    print(f"[TEMPVOICE][RECOVER] channel={channel_id}")
+                    unknown.pop(channel_id, None)
+                if not unknown:
+                    break
+        except discord.HTTPException as error:
+            print(f"[TEMPVOICE][RECOVER][ERROR] {type(error).__name__}")
 
-                if len(channel.members) == 0:
-                    await self._delete_temp_channel(
-                        channel,
-                        reason="Temporary voice is empty after restart",
-                    )
-                    changed = True
+    @tasks.loop(seconds=30)
+    async def cleanup_task(self) -> None:
+        if not self.bot.is_ready():
+            return
+        async with self._lock:
+            if not await self._ensure_state():
+                return
+            for guild in self.bot.guilds:
+                if guild.unavailable or self._get_category(guild) is None:
+                    continue
+                now = asyncio.get_running_loop().time()
+                if now >= self._audit_recovery_at:
+                    await self._recover_from_audit(guild)
+                    self._audit_recovery_at = now + 300
+                for channel_id in list(self.channels):
+                    cid = int(channel_id)
+                    if cid == TEMPLATE_VOICE_CHANNEL_ID:
+                        continue
+                    channel = guild.get_channel(cid)
+                    if not isinstance(channel, discord.VoiceChannel):
+                        # Do not infer deletion from an incomplete cache.
+                        try:
+                            channel = await guild.fetch_channel(cid)
+                        except discord.NotFound:
+                            await self._forget_channel(cid)
+                            continue
+                        except discord.HTTPException:
+                            continue
+                    if isinstance(channel, discord.VoiceChannel) and channel.guild.id == guild.id and self._empty(channel):
+                        await self._delete_temp_channel(channel, reason="Temporary voice is empty (periodic cleanup)")
 
-        if changed:
-            self._save_state()
+    @cleanup_task.before_loop
+    async def before_cleanup(self) -> None:
+        await self.bot.wait_until_ready()
 
     @commands.Cog.listener()
     async def on_voice_state_update(
@@ -582,21 +672,18 @@ class TempVoiceCog(commands.Cog):
     ) -> None:
         if before.channel == after.channel:
             return
-
         before_channel = before.channel
         if not isinstance(before_channel, discord.VoiceChannel):
             return
-
-        if not self._is_temp_channel(before_channel):
+        if not self._is_temp_channel(before_channel) or before_channel.id == TEMPLATE_VOICE_CHANNEL_ID:
             return
-
-        # Кімната існує, поки в ній є хоча б одна людина.
-        # Видаляємо її лише після виходу останнього учасника.
-        if len(before_channel.members) == 0:
-            await self._delete_temp_channel(
-                before_channel,
-                reason="Temporary voice became empty",
-            )
+        if not self._empty(before_channel):
+            return
+        await asyncio.sleep(2)
+        async with self._lock:
+            current = member.guild.get_channel(before_channel.id)
+            if self._is_temp_channel(current) and self._empty(current):
+                await self._delete_temp_channel(current, reason="Temporary voice became empty")
 
 
 async def setup(bot: commands.Bot) -> None:
