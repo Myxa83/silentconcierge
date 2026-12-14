@@ -98,7 +98,7 @@ class RoleSelect(discord.ui.Select):
 
             gear = get_member_gear(member.id)
 
-            # Якщо Mongo ще не має гіру — шукаємо останнє Garmoth-посилання
+            # Якщо Mongo ще не має гіру - шукаємо останнє Garmoth-посилання
             # цього користувача прямо в #Актуальний гір.
             if not gear:
                 try:

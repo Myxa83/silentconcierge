@@ -84,7 +84,7 @@ class NoxControlCog(commands.Cog):
 
         cog = self.bot.get_cog("NoxCatCog")
         if cog is None:
-            await ctx.send("Nox AI: **OFF** — NoxCatCog is not loaded.")
+            await ctx.send("Nox AI: **OFF** - NoxCatCog is not loaded.")
             return
 
         key_present = bool(getattr(cog, "api_key", ""))

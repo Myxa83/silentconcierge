@@ -53,7 +53,7 @@ async def setup(bot):
 
         waitlist = party.get("waitlist", [])
         if waitlist:
-            lines.append("— лист очікування —")
+            lines.append("- лист очікування -")
             for entry in waitlist:
                 lines.append(
                     f"{module.role_text(entry.get('role'))} <@{entry['user_id']}>"

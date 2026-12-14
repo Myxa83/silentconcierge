@@ -91,7 +91,7 @@ def _get_week_dates() -> dict[int, datetime]:
     now    = datetime.now(timezone.utc)
     monday = now - timedelta(days=now.weekday())
 
-    # Якщо неділя (weekday=6) після 21:00 UTC — беремо наступний тиждень
+    # Якщо неділя (weekday=6) після 21:00 UTC - беремо наступний тиждень
     if now.weekday() == 6 and now.hour >= SUNDAY_RESET_HOUR_UTC:
         monday += timedelta(weeks=1)
 
@@ -282,7 +282,7 @@ def _build_embed(
         date_label = f" {d.day:02}.{d.month:02}"
 
     embed = discord.Embed(
-        title=f"⚓ BBF — {day_name}{date_label}",
+        title=f"⚓ BBF - {day_name}{date_label}",
         description=f"🕹️ Початок: <t:{ts}:f>",
         color=discord.Color.from_rgb(45, 60, 110),
     )
@@ -314,7 +314,7 @@ def _build_embed(
         name   = member.mention if member else f"<@{entry['uid']}>"
         pts    = points.get(entry["uid"], 0)
         pts_str = f" `[{pts}🏅]`" if pts > 0 else ""
-        ship_lines.append(f"`{i:02}.` {name} — *{entry['team']}*{pts_str}")
+        ship_lines.append(f"`{i:02}.` {name} - *{entry['team']}*{pts_str}")
 
     embed.add_field(
         name=f"⛵ Всі кораблі ({len(ship_main)})",
@@ -336,7 +336,7 @@ def _build_embed(
             name   = member.mention if member else f"<@{entry['uid']}>"
             pts    = points.get(entry["uid"], 0)
             pts_str = f" `[{pts}🏅]`" if pts > 0 else ""
-            wait_lines.append(f"`{i}.` {name} — *{entry['team']}*{pts_str}")
+            wait_lines.append(f"`{i}.` {name} - *{entry['team']}*{pts_str}")
         embed.add_field(
             name=f"⏳ Вейтинг ліст ({len(day_data['waitlist'])})",
             value="\n".join(wait_lines),
@@ -374,7 +374,7 @@ def _build_reminder_embed(
 ) -> discord.Embed:
     ts = _get_ts_for_day(data, day_num)
     embed = discord.Embed(
-        title="⚔️ Морська Битва — Перевірка готовності!",
+        title="⚔️ Морська Битва - Перевірка готовності!",
         description=(
             f"BBF починається <t:{ts}:f>!\n\n"
             "**Чи ти вже протиснувся на Морську Битву в грі?**\n"
@@ -557,11 +557,11 @@ class VacationModal(discord.ui.Modal, title="🛟 Відпустка"):
         if marked_days:
             days_text = ", ".join(marked_days)
             msg = (
-                f"🛟 Відпустку зареєстровано: **{start_str} — {end_str}**\nТебе відмічено як відсутнього: {days_text}"
+                f"🛟 Відпустку зареєстровано: **{start_str} - {end_str}**\nТебе відмічено як відсутнього: {days_text}"
             )
         else:
             msg = (
-                f"🛟 Відпустку зареєстровано: **{start_str} — {end_str}**\nУ цей період немає запланованих BBF."
+                f"🛟 Відпустку зареєстровано: **{start_str} - {end_str}**\nУ цей період немає запланованих BBF."
             )
 
         await interaction.response.send_message(msg, ephemeral=True)
@@ -734,7 +734,7 @@ async def _process_registration(
         _save_data(data)
         await interaction.followup.send(
             f"⏳ Усі {MAX_SPOTS} місць зайняті. Ти #{pos} у вейтинг листі на **{DAY_NAMES[day_num]}** "
-            f"— команда **{chosen_team}**.\n🏅 Твої очки пріоритету: **{pts}**",
+            f"- команда **{chosen_team}**.\n🏅 Твої очки пріоритету: **{pts}**",
             ephemeral=True,
         )
         await _refresh_embed(interaction.guild, data, day_num)
@@ -764,7 +764,7 @@ async def _process_registration(
             reply = (
                 f"⚓ Галера ще не укомплектована ({galley_now + 1}/{GALLEY_MIN})! "
                 f"Тебе тимчасово додано до **Галери**.\n"
-                f"Як тільки наберемо {GALLEY_MIN} — тебе переведуть до **{chosen_team}**. "
+                f"Як тільки наберемо {GALLEY_MIN} - тебе переведуть до **{chosen_team}**. "
                 f"Очки скинуто до 0."
             )
 
@@ -794,7 +794,7 @@ async def _process_registration(
 
             await _try_send_dm(
                 interaction.guild, evicted["uid"],
-                f"⛵ Новий учасник зайшов на Галеру — тебе переведено до **{evicted_original}** "
+                f"⛵ Новий учасник зайшов на Галеру - тебе переведено до **{evicted_original}** "
                 f"на BBF ({DAY_NAMES[day_num]}). Вдалого бою!"
             )
 
@@ -881,7 +881,7 @@ async def _handle_action(
             pname = m.mention if m else f"<@{galley_back_uid}>"
             msg  += f"\n⚓ {pname} повернуто на Галеру!"
             await _try_send_dm(interaction.guild, galley_back_uid,
-                f"⚓ Місце на Галері звільнилось — тебе повернуто на **Екіпаж Галери** на BBF ({DAY_NAMES[day_num]}). Вдалого бою!")
+                f"⚓ Місце на Галері звільнилось - тебе повернуто на **Екіпаж Галери** на BBF ({DAY_NAMES[day_num]}). Вдалого бою!")
         await interaction.followup.send(msg, ephemeral=True)
 
     elif action == "cant":
@@ -902,7 +902,7 @@ async def _handle_action(
             pname = m.mention if m else f"<@{galley_back_uid}>"
             msg  += f"\n⚓ {pname} повернуто на Галеру!"
             await _try_send_dm(interaction.guild, galley_back_uid,
-                f"⚓ Місце на Галері звільнилось — тебе повернуто на **Екіпаж Галери** на BBF ({DAY_NAMES[day_num]}). Вдалого бою!")
+                f"⚓ Місце на Галері звільнилось - тебе повернуто на **Екіпаж Галери** на BBF ({DAY_NAMES[day_num]}). Вдалого бою!")
         await interaction.followup.send(msg, ephemeral=True)
 
     elif action == "vacation":
@@ -923,7 +923,7 @@ async def _handle_action(
             pname = m.mention if m else f"<@{galley_back_uid}>"
             msg  += f"\n⚓ {pname} повернуто на Галеру!"
             await _try_send_dm(interaction.guild, galley_back_uid,
-                f"⚓ Місце на Галері звільнилось — тебе повернуто на **Екіпаж Галери** на BBF ({DAY_NAMES[day_num]}). Вдалого бою!")
+                f"⚓ Місце на Галері звільнилось - тебе повернуто на **Екіпаж Галери** на BBF ({DAY_NAMES[day_num]}). Вдалого бою!")
         await interaction.followup.send(msg, ephemeral=True)
 
     await _refresh_embed(interaction.guild, data, day_num)
@@ -955,7 +955,7 @@ async def _refresh_embed(guild: discord.Guild, data: dict, day_num: int) -> None
         try:
             msg_obj = await channel.fetch_message(int(msg_id))
         except discord.NotFound:
-            print(f"[BBF] Повідомлення {msg_id} не знайдено в каналі {channel.id} — пропускаємо")
+            print(f"[BBF] Повідомлення {msg_id} не знайдено в каналі {channel.id} - пропускаємо")
             return
         except Exception as e:
             print(f"[BBF] Помилка fetch_message {msg_id}: {e}")
@@ -1107,7 +1107,7 @@ class BBFCog(commands.Cog, name="BBF"):
                 ) or "*Поки порожньо*"
 
                 ship_lines = "\n".join(
-                    f"`{i:02}.` <@{e['uid']}> — *{e['team']}*"
+                    f"`{i:02}.` <@{e['uid']}> - *{e['team']}*"
                     for i, e in enumerate(ship_entries, 1)
                 ) or "*Поки порожньо*"
 
@@ -1183,9 +1183,9 @@ class BBFCog(commands.Cog, name="BBF"):
             day_key  = str(day_num)
             day_date = week_dates[day_num].replace(hour=0, minute=0, second=0, microsecond=0)
 
-            # Якщо старт після неділі 21:00 — не пропускаємо жодного дня наступного тижня
+            # Якщо старт після неділі 21:00 - не пропускаємо жодного дня наступного тижня
             if not is_sunday_after_reset and day_date < today_date:
-                print(f"[BBF] Пропускаємо {day_name} {day_date.day:02}.{day_date.month:02} — вже минув")
+                print(f"[BBF] Пропускаємо {day_name} {day_date.day:02}.{day_date.month:02} - вже минув")
                 continue
 
             date_str = f"{day_date.day:02}.{day_date.month:02}"
@@ -1205,7 +1205,7 @@ class BBFCog(commands.Cog, name="BBF"):
                 channel = await interaction.guild.create_text_channel(
                     name=f"📅-{day_name.lower()}-{date_str}",
                     category=category,
-                    topic=f"BBF реєстрація — {day_name} {date_str}",
+                    topic=f"BBF реєстрація - {day_name} {date_str}",
                 )
                 data["thread_ids"][day_key] = channel.id
                 print(f"[BBF] Канал створено: {channel.id}")
@@ -1254,7 +1254,7 @@ class BBFCog(commands.Cog, name="BBF"):
         for uid, pts in sorted_pts:
             member = interaction.guild.get_member(int(uid))
             name = member.mention if member else f"<@{uid}>"
-            lines.append(f"**{name}** — {pts} 🏅")
+            lines.append(f"**{name}** - {pts} 🏅")
 
         embed = discord.Embed(
             title="🏅 Таблиця очок пріоритету BBF",
@@ -1310,7 +1310,7 @@ class BBFCog(commands.Cog, name="BBF"):
             status   = _get_status(week[day_key], uid)
             label    = labels[status]
             entry    = _get_entry(week[day_key], uid)
-            team_str = f" — *{entry['team']}*" if entry else ""
+            team_str = f" - *{entry['team']}*" if entry else ""
             if status == "waitlist":
                 pos = next((i + 1 for i, e in enumerate(week[day_key]["waitlist"]) if e["uid"] == uid), "?")
                 label += f" (#{pos})"
@@ -1364,7 +1364,7 @@ class BBFCog(commands.Cog, name="BBF"):
             try:
                 dt = datetime.fromisoformat(ts)
                 unix = int(dt.timestamp())
-                lines.append(f"`{b['_id']}` — <t:{unix}:f>")
+                lines.append(f"`{b['_id']}` - <t:{unix}:f>")
             except Exception:
                 lines.append(f"`{b['_id']}`")
         embed = discord.Embed(title="💾 Останні бекапи BBF", description="\n".join(lines), color=discord.Color.blue())
@@ -1403,7 +1403,7 @@ class BBFCog(commands.Cog, name="BBF"):
         except Exception as e:
             print(f"[BBF] archived_threads помилка: {e}")
         for thread in all_threads:
-            if thread.name.startswith("BBF —"):
+            if thread.name.startswith(("BBF -", "BBF \u2014", "BBF \u2013")):
                 try:
                     await thread.delete()
                     deleted += 1
@@ -1508,7 +1508,7 @@ class BBFCog(commands.Cog, name="BBF"):
         if sent:
             await interaction.followup.send(f"✅ Надіслано нових ембедів: **{sent}**. Люди збережені!", ephemeral=True)
         else:
-            await interaction.followup.send("ℹ️ Всі ембеди вже існують — нічого не надсилалось.", ephemeral=True)
+            await interaction.followup.send("ℹ️ Всі ембеди вже існують - нічого не надсилалось.", ephemeral=True)
 
     @app_commands.command(name="bbf_мігрувати", description="[Офіцер] Виправити auto_galley для існуючих даних")
     @app_commands.default_permissions(manage_guild=True)

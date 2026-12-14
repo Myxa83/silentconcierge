@@ -38,7 +38,7 @@ def _slot_block(league, party):
 
     waitlist = party.get("waitlist", [])
     if waitlist:
-        lines.append("— лист очікування —")
+        lines.append("- лист очікування -")
         for entry in waitlist:
             lines.append(
                 f"{league.role_text(entry.get('role'))} <@{entry['user_id']}>"
@@ -57,7 +57,7 @@ def _slot_block(league, party):
 def _chunk_column(blocks):
     text = "\n\n".join(blocks)
     if len(text) <= 1024:
-        return text or "—"
+        return text or "-"
     return text[:1010].rstrip() + "\n…"
 
 

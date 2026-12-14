@@ -703,7 +703,7 @@ class MusicCog(commands.Cog, name="MusicCog"):
             await self._music_unavailable(interaction)
             return
 
-        # ensure_voice після defer — щоб помилка прийшла як followup
+        # ensure_voice після defer - щоб помилка прийшла як followup
         try:
             vc = await self.ensure_voice(interaction)
         except Exception as e:

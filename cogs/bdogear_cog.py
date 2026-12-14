@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # MASTER SPEC: /BDOGEAR_MAIN.md
 # Read BDOGEAR_MAIN.md before changing this cog.
-# _bdogear_cog.py — MongoDB версія
+# _bdogear_cog.py - MongoDB версія
 
 import discord
 from discord.ext import commands
@@ -675,7 +675,7 @@ class BdoGear(commands.Cog):
 
         lines = []
         for i, p in enumerate(sorted_players, 1):
-            lines.append(f"`{i:02}.` **{p['display_name']}** — GS: **{p.get('gs','??')}** | AP: {p.get('ap','??')}/{p.get('aap','??')} | DP: {p.get('dp','??')}")
+            lines.append(f"`{i:02}.` **{p['display_name']}** - GS: **{p.get('gs','??')}** | AP: {p.get('ap','??')}/{p.get('aap','??')} | DP: {p.get('dp','??')}")
 
         # Розбиваємо на частини якщо більше 20 гравців
         chunk_size = 20

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# stream_cog.py — MongoDB версія
+# stream_cog.py - MongoDB версія
 
 import os
 import re
@@ -1131,8 +1131,8 @@ class StreamCog(commands.Cog):
             return
         lines = []
         for s in self.streamers:
-            ch_id = f" `({s.get('yt_channel_id', '—')})`" if s.get("platform") == "youtube" else ""
-            lines.append(f"**{s['platform']}** — `{s['username']}`{ch_id} — <@{s['discord_id']}>")
+            ch_id = f" `({s.get('yt_channel_id', '-')})`" if s.get("platform") == "youtube" else ""
+            lines.append(f"**{s['platform']}** - `{s['username']}`{ch_id} - <@{s['discord_id']}>")
         embed = discord.Embed(title="📋 Стрімери", description="\n".join(lines), color=discord.Color.blue())
         await interaction.response.send_message(embed=embed, ephemeral=True)
 

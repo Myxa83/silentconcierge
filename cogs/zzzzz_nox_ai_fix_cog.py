@@ -179,7 +179,7 @@ Important: answer the CURRENT MESSAGE, not an earlier line from the history. Pro
                 return cog._critical_fallback(reason)
 
             cog.last_ai_error = "none"
-            text = text.replace("—", ", ").replace("–", "-")
+            text = text.replace("\u2014", ", ").replace("\u2013", "-")
             text = re.sub(r"\s+,\s+", ", ", text)
             text = re.sub(r"\s{2,}", " ", text).strip()
             title = TITLE_BY_REASON.get(reason, "Silent Concierge")

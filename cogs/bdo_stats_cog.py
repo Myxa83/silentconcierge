@@ -217,7 +217,7 @@ async def _call_ocr_space(session: aiohttp.ClientSession, png_bytes: bytes, labe
 def _clean_text(text: str) -> str:
     text = text.replace("\r", "\n")
     text = text.replace("|", " ")
-    text = text.replace("—", "-").replace("–", "-")
+    text = text.replace("\u2014", "-").replace("\u2013", "-")
     text = re.sub(r"[^\S\n]+", " ", text)
     return text.strip()
 

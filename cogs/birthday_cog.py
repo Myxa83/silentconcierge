@@ -122,7 +122,7 @@ def utcnow():
 
 
 def clean(text):
-    return text.strip(" \t\r\n-–—:;,.!?…/\\=|*_")
+    return text.strip(" \t\r\n-\u2013\u2014:;,.!?…/\\=|*_")
 
 
 def key(text):

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# bbf_cog_eng.py — StarPom: Multi-server BBF registration system
+# bbf_cog_eng.py - StarPom: Multi-server BBF registration system
 
 import asyncio
 import os
@@ -260,7 +260,7 @@ def _build_embed(day_num, day_data, points, guild, bot_user, image_path, data) -
         date_label = f" {d.day:02}.{d.month:02}"
 
     embed = discord.Embed(
-        title=f"⚓ BBF — {day_name}{date_label}",
+        title=f"⚓ BBF - {day_name}{date_label}",
         description=f"🕹️ Start: <t:{ts}:f>",
         color=discord.Color.from_rgb(45, 60, 110),
     )
@@ -292,7 +292,7 @@ def _build_embed(day_num, day_data, points, guild, bot_user, image_path, data) -
         name    = member.mention if member else f"<@{entry['uid']}>"
         pts     = points.get(entry["uid"], 0)
         pts_str = f" `[{pts}🏅]`" if pts > 0 else ""
-        ship_lines.append(f"`{i:02}.` {name} — *{entry['team']}*{pts_str}")
+        ship_lines.append(f"`{i:02}.` {name} - *{entry['team']}*{pts_str}")
 
     embed.add_field(
         name=f"⛵ All Ships ({len(ship_main)})",
@@ -314,7 +314,7 @@ def _build_embed(day_num, day_data, points, guild, bot_user, image_path, data) -
             name    = member.mention if member else f"<@{entry['uid']}>"
             pts     = points.get(entry["uid"], 0)
             pts_str = f" `[{pts}🏅]`" if pts > 0 else ""
-            wait_lines.append(f"`{i}.` {name} — *{entry['team']}*{pts_str}")
+            wait_lines.append(f"`{i}.` {name} - *{entry['team']}*{pts_str}")
         embed.add_field(name=f"⏳ Waitlist ({len(day_data['waitlist'])})", value="\n".join(wait_lines), inline=False)
 
     if day_data["vacation"]:
@@ -337,7 +337,7 @@ def _build_embed(day_num, day_data, points, guild, bot_user, image_path, data) -
 def _build_reminder_embed(day_num, day_data, confirmed_uids, guild, bot_user, data) -> discord.Embed:
     ts    = _get_ts_for_day(data, day_num)
     embed = discord.Embed(
-        title="⚔️ Sea Battle — Readiness Check!",
+        title="⚔️ Sea Battle - Readiness Check!",
         description=(
             f"BBF starts <t:{ts}:f>!\n\n"
             "**Have you already joined the Sea Battle in game?**\n"
@@ -452,9 +452,9 @@ class VacationModal(discord.ui.Modal, title="🛟 Leave"):
         start_str = f"{int(self.start_day.value):02}.{int(self.start_month.value):02}"
         end_str   = f"{int(self.end_day.value):02}.{int(self.end_month.value):02}"
         if marked_days:
-            msg = f"🛟 Leave registered: **{start_str} — {end_str}**\nMarked absent: {', '.join(marked_days)}"
+            msg = f"🛟 Leave registered: **{start_str} - {end_str}**\nMarked absent: {', '.join(marked_days)}"
         else:
-            msg = f"🛟 Leave registered: **{start_str} — {end_str}**\nNo BBF scheduled in this period."
+            msg = f"🛟 Leave registered: **{start_str} - {end_str}**\nNo BBF scheduled in this period."
         await interaction.response.send_message(msg, ephemeral=True)
         for day_key in week.keys():
             date_str = week_dates.get(day_key)
@@ -578,7 +578,7 @@ async def _process_registration(interaction: discord.Interaction, day_num: int, 
         _save_data(gid, data)
         await interaction.followup.send(
             f"⏳ All {MAX_SPOTS} spots taken. You are #{len(day_data['waitlist'])} in the waitlist for **{DAY_NAMES[day_num]}**"
-            f" — team **{chosen_team}**.\n🏅 Priority points: **{points[uid]}**",
+            f" - team **{chosen_team}**.\n🏅 Priority points: **{points[uid]}**",
             ephemeral=True,
         )
         await _refresh_embed(interaction.guild, data, day_num)
@@ -614,7 +614,7 @@ async def _process_registration(interaction: discord.Interaction, day_num: int, 
             data["points"] = points
             _save_data(gid, data)
             await _try_send_dm(interaction.guild, evicted["uid"],
-                f"⛵ New member joined the Galley — you've been moved to **{evicted_original}** on BBF ({DAY_NAMES[day_num]}). Good luck!")
+                f"⛵ New member joined the Galley - you've been moved to **{evicted_original}** on BBF ({DAY_NAMES[day_num]}). Good luck!")
             evicted_member = interaction.guild.get_member(int(evicted["uid"]))
             evicted_name   = evicted_member.display_name if evicted_member else f"<@{evicted['uid']}>"
             reply = (f"⚓ Added to **Galley** on **{DAY_NAMES[day_num]}** (temporary, then to **{chosen_team}**).\n"
@@ -658,7 +658,7 @@ async def _handle_action(interaction: discord.Interaction, day_num: int, action:
             pname = m.mention if m else f"<@{back_uid}>"
             msg  += f"\n⚓ {pname} returned to Galley!"
             await _try_send_dm(interaction.guild, back_uid,
-                f"⚓ A Galley spot opened — you've been returned to **Galley Crew** on BBF ({DAY_NAMES[day_num]}). Good luck!")
+                f"⚓ A Galley spot opened - you've been returned to **Galley Crew** on BBF ({DAY_NAMES[day_num]}). Good luck!")
         return msg
 
     if action == "cancel":
@@ -836,7 +836,7 @@ class BBFGlobalCog(commands.Cog, name="BBFGlobal"):
                 channel = await interaction.guild.create_text_channel(
                     name=f"📅-{day_name.lower()}-{date_str}",
                     category=category,
-                    topic=f"BBF registration — {day_name} {date_str}",
+                    topic=f"BBF registration - {day_name} {date_str}",
                 )
                 data["thread_ids"][day_key] = channel.id
                 if image_path and Path(image_path).exists():
@@ -936,7 +936,7 @@ class BBFGlobalCog(commands.Cog, name="BBFGlobal"):
                 galley_uids  = [e["uid"] for e in day_data_now["main"] if e["team"] in GALLEY_TEAMS and e["uid"] in active_uids]
                 ship_entries = [e for e in day_data_now["main"] if e["team"] not in GALLEY_TEAMS and e["uid"] in active_uids]
                 galley_lines = "\n".join(f"`{i:02}.` <@{uid}>" for i, uid in enumerate(galley_uids, 1)) or "*Empty*"
-                ship_lines   = "\n".join(f"`{i:02}.` <@{e['uid']}> — *{e['team']}*" for i, e in enumerate(ship_entries, 1)) or "*Empty*"
+                ship_lines   = "\n".join(f"`{i:02}.` <@{e['uid']}> - *{e['team']}*" for i, e in enumerate(ship_entries, 1)) or "*Empty*"
                 msg = (
                     f"🚢 **Gather up!**\nBBF at <t:{ts}:t>! Join: {vc_mention} 🍾⚓\n\n"
                     f"⚓ **Galley Crew** ({len(galley_uids)}/{GALLEY_MIN}):\n"
@@ -995,7 +995,7 @@ class BBFGlobalCog(commands.Cog, name="BBFGlobal"):
             status   = _get_status(week[day_key], uid)
             label    = labels[status]
             entry    = _get_entry(week[day_key], uid)
-            team_str = f" — *{entry['team']}*" if entry else ""
+            team_str = f" - *{entry['team']}*" if entry else ""
             if status == "waitlist":
                 pos = next((i+1 for i, e in enumerate(week[day_key]["waitlist"]) if e["uid"] == uid), "?")
                 label += f" (#{pos})"
@@ -1015,7 +1015,7 @@ class BBFGlobalCog(commands.Cog, name="BBFGlobal"):
         if not points:
             await interaction.response.send_message("ℹ️ No one has priority points yet.", ephemeral=True)
             return
-        lines = [f"**{interaction.guild.get_member(int(uid)).mention if interaction.guild.get_member(int(uid)) else f'<@{uid}>'}** — {pts} 🏅"
+        lines = [f"**{interaction.guild.get_member(int(uid)).mention if interaction.guild.get_member(int(uid)) else f'<@{uid}>'}** - {pts} 🏅"
                  for uid, pts in sorted(points.items(), key=lambda x: x[1], reverse=True)]
         embed = discord.Embed(title="🏅 StarPom BBF Priority Points", description="\n".join(lines), color=discord.Color.gold())
         embed.set_footer(text="StarPom by Silent Concierge  |  🍾 Rom, Rom, ROM!", icon_url=self.bot.user.display_avatar.url)
@@ -1126,7 +1126,7 @@ class BBFGlobalCog(commands.Cog, name="BBFGlobal"):
         for b in backups:
             try:
                 unix = int(datetime.fromisoformat(b.get("timestamp", "")).timestamp())
-                lines.append(f"`{b['_id']}` — <t:{unix}:f>")
+                lines.append(f"`{b['_id']}` - <t:{unix}:f>")
             except Exception:
                 lines.append(f"`{b['_id']}`")
         embed = discord.Embed(title="💾 StarPom BBF Backups", description="\n".join(lines), color=discord.Color.blue())
@@ -1199,7 +1199,7 @@ class BBFGlobalCog(commands.Cog, name="BBFGlobal"):
         config       = _load_config(interaction.guild.id)
         is_configured = bool(config.get("category_id"))
         embed = discord.Embed(
-            title="⚓ StarPom — BBF Registration System",
+            title="⚓ StarPom - BBF Registration System",
             description="Sea Battle Fleet registration for Black Desert Online guilds.",
             color=discord.Color.from_rgb(45, 60, 110),
         )
@@ -1212,13 +1212,13 @@ class BBFGlobalCog(commands.Cog, name="BBFGlobal"):
             "1. Admin runs `/bbf_start` at start of week\n"
             "2. Bot creates daily channels (Mon-Fri + Sun)\n"
             "3. Members click **Join** and choose their team\n"
-            "4. At **19:30 CEST** — readiness check sent\n"
-            "5. At **19:45 CEST** — gather-up with Galley & Fleet"
+            "4. At **19:30 CEST** - readiness check sent\n"
+            "5. At **19:45 CEST** - gather-up with Galley & Fleet"
         ), inline=False)
         embed.add_field(name="🛶 Buttons", value="**Join** • **Leave** • **On Leave** • **Cancel Today**", inline=False)
         embed.add_field(name="⚓ Galley system", value=(
             f"Galley needs **{GALLEY_MIN} crew**. Everyone goes to Galley first.\n"
-            "When full — earliest ship member moves to their ship.\n*(auto)* = temporarily in Galley"
+            "When full - earliest ship member moves to their ship.\n*(auto)* = temporarily in Galley"
         ), inline=False)
         embed.add_field(name="⏳ Waitlist & 🏅 Points", value=(
             f"Max **{MAX_SPOTS} spots**. When full → waitlist + 🏅 point.\n"

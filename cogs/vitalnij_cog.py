@@ -397,7 +397,7 @@ class VitalnijCog(commands.Cog):
             logger.exception("Could not assign nickname or roles for ticket %s", itx.channel_id)
             return await itx.followup.send("❌ Не вдалося змінити нік або ролі. Перевір права бота. Тікет відкритий.", ephemeral=True)
 
-        await self.log_action("Тікет прийнято", f"Учасник: {member.mention}\nРежим: {mode}\nТег: {tag or '—'}", discord.Color.green(), moderator=itx.user)
+        await self.log_action("Тікет прийнято", f"Учасник: {member.mention}\nРежим: {mode}\nТег: {tag or '-'}", discord.Color.green(), moderator=itx.user)
         
         await itx.channel.send("✅ Виконано. Канал закриється через 5 секунд.")
         await asyncio.sleep(5)
@@ -425,7 +425,7 @@ class VitalnijCog(commands.Cog):
         try:
             await self.log_action(
                 "Тікет закрито без бану",
-                f"Учасник: <@{user_id}>\nРежим: {data.get('type', '—')}",
+                f"Учасник: <@{user_id}>\nРежим: {data.get('type', '-')}",
                 discord.Color.light_grey(),
                 moderator=itx.user,
             )
@@ -438,7 +438,7 @@ class VitalnijCog(commands.Cog):
             return await itx.followup.send("Дані тікета недоступні.", ephemeral=True)
         member = await itx.guild.fetch_member(int(data["user_id"]))
         await itx.guild.ban(member, reason="Бан через систему тікетів")
-        await self.log_action("Бан", f"Забанено: {member.mention}\nРежим: {data.get('type', '—')}", discord.Color.red(), moderator=itx.user)
+        await self.log_action("Бан", f"Забанено: {member.mention}\nРежим: {data.get('type', '-')}", discord.Color.red(), moderator=itx.user)
         await itx.channel.delete()
         await self.mark_ticket_safe(itx.channel_id, "banned")
 

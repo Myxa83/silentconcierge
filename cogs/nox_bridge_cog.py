@@ -206,7 +206,7 @@ Rules:
                         if part.get("type") == "output_text":
                             text += part.get("text", "")
             text = text.strip().strip('"')
-            text = text.replace("—", ", ").replace("–", "-")
+            text = text.replace("\u2014", ", ").replace("\u2013", "-")
             text = re.sub(r"\s+,\s+", ", ", text)
             text = re.sub(r"\s{2,}", " ", text).strip()
             if text:

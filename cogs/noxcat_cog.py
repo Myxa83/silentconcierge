@@ -173,8 +173,8 @@ def _calls_concierge(text: str) -> bool:
 def _polish_concierge_text(text: str) -> str:
     """Фінальний стиль: без довгих тире, без зайвої театральності."""
     value = str(text or "").strip()
-    value = value.replace("—", ", ")
-    value = value.replace("–", "-")
+    value = value.replace("\u2014", ", ")
+    value = value.replace("\u2013", "-")
     value = re.sub(r"\s+,\s+", ", ", value)
     value = re.sub(r"\s{2,}", " ", value)
     return value.strip()

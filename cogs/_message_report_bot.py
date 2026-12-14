@@ -94,7 +94,7 @@ async def send_daily_report(report_date: datetime.date):
         if count > 0:
             user = bot.get_user(user_id)
             name = user.display_name if user else f"User {user_id}"
-            lines.append(f"- {name} — {count} повідомлень")
+            lines.append(f"- {name} - {count} повідомлень")
         data["daily"] = 0  # обнулення добової статистики
 
     if len(lines) == 1:

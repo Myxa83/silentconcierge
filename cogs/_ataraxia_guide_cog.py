@@ -39,7 +39,7 @@ class AtaraxiaGuideCog(commands.Cog):
                 f"- **Melody of the Stars ×15**\n"
                 "- **Spirit's Leaf ×10**\n\n"
                 "Але, щоб його скрафтити, треба отримати **знання** про Musical Spirit Wall Lamp.\n"
-                "А щоб отримати знання — треба виконати квестову лінійку Ataraxia 🫠"
+                "А щоб отримати знання - треба виконати квестову лінійку Ataraxia 🫠"
             ),
             inline=False
         )

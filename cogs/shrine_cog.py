@@ -1122,10 +1122,10 @@ class ShrineCog(commands.Cog):
         )
 
         embed = discord.Embed(
-            title="⚔️ Black Shrine — бажаючі сьогодні",
+            title="⚔️ Black Shrine - бажаючі сьогодні",
             description=(
                 "Натисни **Хочу Shrine сьогодні**, щоб з'явитися у списку.\n"
-                "Якщо готовий збирати людей — натисни **Пошук групи**."
+                "Якщо готовий збирати людей - натисни **Пошук групи**."
             ),
             color=COLOR,
         )
@@ -1136,7 +1136,7 @@ class ShrineCog(commands.Cog):
                 uid = int(item["user_id"])
                 gear = gear_data.get(str(uid), {})
                 lines.append(
-                    f"• <@{uid}> — "
+                    f"• <@{uid}> - "
                     f"AP **{_stat(gear.get('ap'))}** | "
                     f"DP {_stat(gear.get('dp'))} | "
                     f"GS {_stat(gear.get('gs'))}"
@@ -1162,7 +1162,7 @@ class ShrineCog(commands.Cog):
             state = "🔎" if party.get("status") == "searching" else "🔒"
             active_lines.append(
                 f"{state} **{party.get('party_name', 'Shrine party')}** • "
-                f"<@{leader}> — **{count}/5** • "
+                f"<@{leader}> - **{count}/5** • "
                 f"{party.get('activity', 'Black Shrine')} • "
                 f"{party.get('time_text', 'Не вказано')}"
             )
@@ -1195,7 +1195,7 @@ class ShrineCog(commands.Cog):
             gear = gear_data.get(str(uid)) or snapshots.get(str(uid), {})
             icon = "👑" if uid == leader_id else "⚔️"
             lines.append(
-                f"{icon} <@{uid}> — "
+                f"{icon} <@{uid}> - "
                 f"AP **{_stat(gear.get('ap'))}** | "
                 f"AAP {_stat(gear.get('aap'))} | "
                 f"DP {_stat(gear.get('dp'))} | "
