@@ -34,7 +34,7 @@ ROLE_AION_EXTRA = 1473311515619758152  # Додаткова роль учасн�
 ROLE_AION_PENDING = 1559500120809283665  # Роль до прийняття в AION
 ROLE_BDO_INTEREST = 1559489298670293052
 SCB_MIGRATION_GUILD_ID = 1323454227816906802
-SCB_MIGRATION_ID = "bdo_interest_scb_prefix_20261214"
+SCB_MIGRATION_ID = "bdo_interest_scb_prefix_20261214_retry1"
 
 GIF_URL = "https://raw.githubusercontent.com/Myxa83/silentconcierge/main/assets/backgrounds/%D0%97%D0%B0%D0%BF%D0%B8%D1%81%D1%8C_2025_09_25_02_22_16_748.gif"
 
@@ -226,7 +226,10 @@ class VitalnijCog(commands.Cog):
                     if not target or len(target) > 32:
                         skipped.append(f"{uid}: нік перевищує ліміт Discord")
                         continue
-                    if member.id == guild.owner_id or member.top_role >= me.top_role:
+                    if member.id == guild.owner_id:
+                        skipped.append(f"{uid}: власниця сервера, нік змінюється вручну")
+                        continue
+                    if member.top_role >= me.top_role:
                         skipped.append(f"{uid}: обмеження ієрархії ролей")
                         continue
                     await member.edit(nick=target, reason="Requested one-time BDO SCB nickname migration")
