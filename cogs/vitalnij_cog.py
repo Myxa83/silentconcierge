@@ -32,6 +32,9 @@ ROLE_SC = 1468912621737607301  # SilentCove
 ROLE_SCA = 1555954715613732984  # Silent Cove AION
 ROLE_AION_EXTRA = 1473311515619758152  # Додаткова роль учасника AION
 ROLE_AION_PENDING = 1559500120809283665  # Роль до прийняття в AION
+ROLE_BDO_INTEREST = 1559489298670293052
+SCB_MIGRATION_GUILD_ID = 1323454227816906802
+SCB_MIGRATION_ID = "bdo_interest_scb_prefix_20261214"
 
 GIF_URL = "https://raw.githubusercontent.com/Myxa83/silentconcierge/main/assets/backgrounds/%D0%97%D0%B0%D0%BF%D0%B8%D1%81%D1%8C_2025_09_25_02_22_16_748.gif"
 
@@ -150,6 +153,7 @@ class VitalnijCog(commands.Cog):
         self.bot = bot
         self._persistent_views_registered = False
         self._ticket_refresh_task = None
+        self._scb_migration_task = None
 
     async def cog_load(self):
         # Persistent views must be registered once per cog lifetime. on_ready can
@@ -160,10 +164,94 @@ class VitalnijCog(commands.Cog):
         self.bot.add_view(TicketModeratorView(self))
         self._persistent_views_registered = True
         self._ticket_refresh_task = asyncio.create_task(self.refresh_after_ready())
+        self._scb_migration_task = asyncio.create_task(self.apply_scb_prefix_once())
 
     def cog_unload(self):
         if self._ticket_refresh_task is not None:
             self._ticket_refresh_task.cancel()
+        if self._scb_migration_task is not None:
+            self._scb_migration_task.cancel()
+
+    @staticmethod
+    def _scb_nickname(display_name):
+        name = re.sub(r"^\s*(?:\[\s*SCB?\s*\]\s*)+", "", display_name, flags=re.IGNORECASE)
+        return f"[SCB] {name.strip()}" if name.strip() else None
+
+    async def apply_scb_prefix_once(self):
+        """One-time BDO nickname migration. Never changes membership roles."""
+        await self.bot.wait_until_ready()
+        guild = self.bot.get_guild(SCB_MIGRATION_GUILD_ID)
+        if guild is None:
+            return
+        role = guild.get_role(ROLE_BDO_INTEREST)
+        me = guild.me
+        if role is None or me is None or not me.guild_permissions.manage_nicknames:
+            logger.error("[SCB_MIGRATION] BDO role or nickname permission unavailable")
+            return
+        try:
+            db = get_database()["admin_migrations"]
+            previous = await asyncio.to_thread(db.find_one, {"_id": SCB_MIGRATION_ID})
+            if previous and previous.get("status") == "completed":
+                return
+            if previous and "plan" in previous:
+                plan = previous["plan"]
+            else:
+                plan = []
+                async for member in guild.fetch_members(limit=None):
+                    if member.bot or ROLE_BDO_INTEREST not in {r.id for r in member.roles}:
+                        continue
+                    plan.append({"id": str(member.id), "old_nick": member.nick,
+                                 "old_display": member.display_name,
+                                 "new_nick": self._scb_nickname(member.display_name)})
+                await asyncio.to_thread(
+                    db.update_one, {"_id": SCB_MIGRATION_ID},
+                    {"$setOnInsert": {"plan": plan, "created_at": discord.utils.utcnow()},
+                     "$set": {"status": "running"}}, upsert=True)
+            updated = unchanged = 0
+            skipped = []
+            for entry in plan:
+                uid = int(entry["id"])
+                try:
+                    member = await guild.fetch_member(uid)
+                    if member.bot or ROLE_BDO_INTEREST not in {r.id for r in member.roles}:
+                        skipped.append(f"{uid}: роль BDO відсутня")
+                        continue
+                    target = self._scb_nickname(member.display_name)
+                    if target == member.display_name:
+                        unchanged += 1
+                        continue
+                    if member.display_name != entry["old_display"]:
+                        skipped.append(f"{uid}: нік змінено після початку операції")
+                        continue
+                    if not target or len(target) > 32:
+                        skipped.append(f"{uid}: нік перевищує ліміт Discord")
+                        continue
+                    if member.id == guild.owner_id or member.top_role >= me.top_role:
+                        skipped.append(f"{uid}: обмеження ієрархії ролей")
+                        continue
+                    await member.edit(nick=target, reason="Requested one-time BDO SCB nickname migration")
+                    updated += 1
+                except discord.HTTPException as error:
+                    skipped.append(f"{uid}: {type(error).__name__}")
+                await asyncio.sleep(0.25)
+            summary = (f"[SCB_MIGRATION] BDO: {len(plan)}, змінено: {updated}, "
+                       f"вже правильні: {unchanged}, пропущено: {len(skipped)}")
+            await asyncio.to_thread(db.update_one, {"_id": SCB_MIGRATION_ID},
+                {"$set": {"status": "completed", "completed_at": discord.utils.utcnow(),
+                          "updated": updated, "unchanged": unchanged, "skipped": skipped}})
+            print(summary)
+            for item in skipped:
+                print(f"[SCB_MIGRATION][SKIP] {item}")
+            channel = guild.get_channel(MODLOG_CHAN)
+            if channel is not None:
+                report = summary + ("\n" + "\n".join(skipped) if skipped else "")
+                try:
+                    for start in range(0, len(report), 1800):
+                        await channel.send(report[start:start + 1800], allowed_mentions=discord.AllowedMentions.none())
+                except discord.HTTPException:
+                    logger.exception("[SCB_MIGRATION] Could not post report")
+        except Exception:
+            logger.exception("[SCB_MIGRATION] Migration not completed")
 
     @staticmethod
     def _store_ticket(channel_id, data):

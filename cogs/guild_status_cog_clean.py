@@ -38,6 +38,7 @@ ROLE_CHECKED_MEMBERS = env_int(
     "BDO_CHECKED_MEMBERS_ROLE_ID",
     1383410423704846396,
 )
+ROLE_SC_MEMBERSHIP = 1468912621737607301
 ROLE_GUEST = env_int(
     "BDO_GUEST_ROLE_ID",
     1325118787019866253,
@@ -52,7 +53,7 @@ GUILD_INFO_SELECTOR = "article .line_list.guild_info li"
 AUDIT_COLLECTION = "guild_membership_audits"
 
 FAMILY_NAME_PATTERN = re.compile(
-    r"^\s*\[\s*SC\s*\]\s*(?P<family>.+?)(?:\s*\|\s*.+)?\s*$",
+    r"^\s*\[\s*SCB?\s*\]\s*(?P<family>.+?)(?:\s*\|\s*.+)?\s*$",
     re.IGNORECASE,
 )
 
@@ -84,7 +85,7 @@ def normalize_family_name(value: str) -> str:
 
 
 def extract_family_name(display_name: str) -> str | None:
-    """Дістає Family Name з ніку формату ``[SC] Family | Ім'я``."""
+    """Дістає Family Name з ніку формату ``[SCB] Family | Ім'я``."""
     match = FAMILY_NAME_PATTERN.match(display_name or "")
     if not match:
         return None
@@ -311,7 +312,13 @@ class GuildStatusCog(commands.Cog):
                     f"На сервері не знайдено роль Гість `{ROLE_GUEST}`"
                 )
 
-            candidates = list(checked_members_role.members)
+            # A game-interest nickname does not itself prove BDO guild membership.
+            # Preserve the legacy [SC] check, but require actual SC membership for [SCB].
+            candidates = [
+                member for member in checked_members_role.members
+                if not re.match(r"^\s*\[\s*SCB\s*\]", member.display_name, re.IGNORECASE)
+                or any(role.id == ROLE_SC_MEMBERSHIP for role in member.roles)
+            ]
             present, absent, skipped = compare_members(
                 candidates,
                 roster.family_names,
@@ -450,7 +457,7 @@ class GuildStatusCog(commands.Cog):
             lines.extend(
                 [
                     "",
-                    "**Нік не відповідає формату `[SC] Family | Ім'я`:**",
+                    "**Нік не відповідає формату `[SCB] Family | Ім'я`:**",
                     names,
                 ]
             )
